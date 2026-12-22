@@ -44,4 +44,10 @@ typedef struct
 // backend, so the input code can simply share it.
 extern x11State_t x11;
 
+// x11_vidmode.c
+qboolean	VidMode_Set( Display *dpy, int screen, int width, int height, int *x, int *y );
+void		VidMode_Restarting( void );
+void		VidMode_Shutdown( Display *dpy, int screen );
+void		VidMode_Restore( Display *dpy, int screen );
+
 #endif

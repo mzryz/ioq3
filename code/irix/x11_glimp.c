@@ -134,6 +134,7 @@ static qboolean GLimp_HaveExtension( const char *list, const char *name )
 }
 
 extern cvar_t *r_smp;
+static cvar_t *r_videoSwitch;
 static qboolean threadsAllowed;
 static volatile qboolean drawToFront;
 
@@ -188,6 +189,7 @@ void GLimp_Shutdown( void )
 		return;
 
 	GLimp_DestroyWindow();
+	VidMode_Shutdown( x11.dpy, x11.screen );
 	XCloseDisplay( x11.dpy );
 	Com_Memset( &x11, 0, sizeof( x11 ) );
 }
@@ -342,6 +344,8 @@ static qboolean GLimp_CreateWindow( XVisualInfo *visual, int width, int height,
 	XEvent event;
 	int x = 0, y = 0;
 	qboolean center = fullscreen || ri.Cvar_VariableIntegerValue( "r_centerWindow" );
+	qboolean switched;
+	int shownX, shownY;
 
 	if( center )
 	{
@@ -349,13 +353,23 @@ static qboolean GLimp_CreateWindow( XVisualInfo *visual, int width, int height,
 		y = ( screenHeight - height ) / 2;
 	}
 
+	switched = fullscreen && r_videoSwitch->integer && ( width < screenWidth || height < screenHeight ) &&
+		VidMode_Set( x11.dpy, x11.screen, width, height, &shownX, &shownY );
+	if( switched )
+	{
+		x = shownX;
+		y = shownY;
+	}
+	else
+		VidMode_Restore( x11.dpy, x11.screen );
+
 	colormap = XCreateColormap( x11.dpy, root, visual->visual, AllocNone );
 
 	Com_Memset( &attr, 0, sizeof( attr ) );
 
-	if( fullscreen && ( width < screenWidth || height < screenHeight ) )
+	if( fullscreen && !switched && ( width < screenWidth || height < screenHeight ) )
 	{
-		// The video format isn't switched, so smaller modes are shown
+		// If the video output can't be switched, smaller modes are shown
 		// centred with black all around
 		attr.background_pixel = BlackPixel( x11.dpy, x11.screen );
 		attr.override_redirect = True;
@@ -723,6 +737,7 @@ void GLimp_Init( qboolean fixedFunction )
 		ri.Error( ERR_FATAL, "Only the OpenGL 1 renderer is supported by the native X11 backend" );
 
 	ri.Cvar_Get( "r_centerWindow", "0", CVAR_ARCHIVE | CVAR_LATCH );
+	r_videoSwitch = ri.Cvar_Get( "r_videoSwitch", "1", CVAR_ARCHIVE | CVAR_LATCH );
 	ri.Cvar_Get( "r_availableModes", "", CVAR_ROM );
 
 	if( ri.Cvar_VariableIntegerValue( "com_abnormalExit" ) )
