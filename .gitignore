@@ -41,3 +41,14 @@ profile
 *.opensdf
 *.suo
 /.vs
+
+# IRIX scripts: settings, logs and results
+####################
+/home/
+/results/
+/bench-results/
+/diag/
+/vof/
+/play*.log
+/fs.log
+core

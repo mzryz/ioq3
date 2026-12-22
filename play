@@ -9,6 +9,12 @@ Q3=${Q3:-$HOME/.q3a}
 DISPLAY=${SCREEN:-:0}
 export DISPLAY
 
+if [ ! -f $Q3/baseq3/pak0.pk3 ]; then
+	echo "No $Q3/baseq3/pak0.pk3.  Put your Quake 3 files there, or set Q3 to where they are."
+	exit 1
+fi
+mkdir -p $HERE/home/baseq3
+
 # Run the game as native code, which is much faster.  It isn't allowed in pure
 # mode, so that's off for games started here; pure servers still get bytecode.
 MODULES=${MODULES:-$HERE/build/IRIX/baseq3}

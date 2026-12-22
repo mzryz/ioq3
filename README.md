@@ -1,3 +1,7 @@
+> **This is an unofficial port of ioquake3 to SGI IRIX.** It isn't made or supported by the
+> ioquake3 project. See [docs/irix-readme.md](docs/irix-readme.md) for how to build and play it.
+> The original README follows.
+
 ![Build](https://github.com/ioquake/ioq3/workflows/Build/badge.svg)
 
                    ,---------------------------------------.
