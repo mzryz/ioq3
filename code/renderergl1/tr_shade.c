@@ -165,6 +165,23 @@ void R_DrawElements( int numIndexes, const glIndex_t *indexes ) {
 
 	primitives = r_primitives->integer;
 
+#ifdef USE_NATIVE_X11
+	// for testing how VPro copes with the sky
+	if ( tess.shader && tess.shader->isSky && r_skyPrimitives->integer ) {
+		if ( r_skyPrimitives->integer == 2 ) {
+			int i;
+
+			qglBegin( GL_TRIANGLES );
+			for ( i = 0; i < numIndexes; i++ ) {
+				qglArrayElement( indexes[i] );
+			}
+			qglEnd();
+			return;
+		}
+		primitives = 2;
+	}
+#endif
+
 	// default is to use triangles if compiled vertex arrays are present
 	if ( primitives == 0 ) {
 		if ( qglLockArraysEXT ) {

@@ -1931,10 +1931,10 @@ static void FixRenderCommandList( int newShader ) {
 	renderCommandList_t	*cmdList = &backEndData->commands;
 
 	if( cmdList ) {
-		const void *curCmd = cmdList->cmds;
+		const void *curCmd = cmdList->u.cmds;
 
 		while ( 1 ) {
-			curCmd = PADP(curCmd, sizeof(void *));
+			curCmd = PADP(curCmd, RENDER_COMMAND_ALIGN);
 
 			switch ( *(const int *)curCmd ) {
 			case RC_SET_COLOR:

@@ -1,0 +1,218 @@
+# Native IRIX build of the client and dedicated server.  Needs GNU make.
+#
+#   gmake -f Makefile.irix                  MIPSpro (c99), tuned for R12000
+#   gmake -f Makefile.irix CC=gcc           GCC
+#   gmake -f Makefile.irix DEBUG=1          unoptimised, with symbols
+#   gmake -f Makefile.irix V=1              show full commands
+#
+# Video, input and sound go straight to GLX, X11 and the Audio Library, so SDL
+# isn't needed.  Off IRIX this builds the same X11 code without sound, which is
+# useful for testing.
+
+OS   := $(shell uname -s | sed 's/IRIX64/IRIX/')
+B    ?= build/$(OS)$(if $(DEBUG),-debug)
+V    ?= 0
+Q    := $(if $(filter 1,$(V)),,@)
+
+ZLIB   := code/thirdparty/zlib-1.3.1
+JPEG   := code/thirdparty/jpeg-9f
+OGG    := code/thirdparty/libogg-1.3.6
+VORBIS := code/thirdparty/libvorbis-1.3.7
+
+#############################################################################
+# COMPILER
+#############################################################################
+
+ifeq ($(OS),IRIX)
+  ifeq ($(origin CC),default)
+    CC := c99
+  endif
+  CPU ?= r12000
+  ifneq (,$(findstring gcc,$(CC)))
+    ARCHFLAGS := -mabi=n32 -march=$(CPU)
+    OPT       := -O2 -fno-strict-aliasing -fsigned-char
+    WARN      := -Wall
+    DEPFLAGS   = -MMD -MP
+  else
+    ARCHFLAGS := -n32 -mips4 -$(CPU)
+    # alias=any: the engine type-puns through pointers all over the place
+    # signed: the engine assumes that plain char is, but here it isn't
+    OPT       := -O2 -OPT:alias=any -signed
+    WARN      := -woff 1185
+  endif
+  PLATLIBS   := -laudio -lgen
+  # libvorbis only includes <alloca.h> when told that it exists
+  PLATDEFS   := -DHAVE_ALLOCA_H
+  ifeq (,$(findstring gcc,$(CC)))
+    # libjpeg's jconfig.h uses the GCC spelling unconditionally
+    PLATDEFS += -D__inline__=__inline
+  endif
+  XLIBS      := -lX11
+else
+  CC         ?= cc
+  OPT        := -O2 -fno-strict-aliasing
+  WARN       := -Wall
+  DEPFLAGS    = -MMD -MP
+  PLATLIBS   := -ldl
+  XLIBS      := -lX11
+endif
+
+ifdef DEBUG
+  OPT := -g $(filter -signed -fsigned-char,$(OPT))
+else
+  OPT += -DNDEBUG
+endif
+
+CFLAGS  += $(ARCHFLAGS) $(OPT) $(WARN)
+LDFLAGS += $(ARCHFLAGS)
+
+DEFS := -DUSE_NATIVE_X11 -DBOTLIB -DNO_GZIP -DUSE_INTERNAL_JPEG -DUSE_CODEC_VORBIS $(PLATDEFS) $(EXTRA_DEFS)
+INCS := -I$(ZLIB) -I$(JPEG) -I$(OGG)/include -I$(VORBIS)/include -I$(VORBIS)/lib
+
+#############################################################################
+# SOURCES
+#############################################################################
+
+COMMON := \
+  $(addprefix code/qcommon/, cm_load.c cm_patch.c cm_polylib.c cm_test.c \
+    cm_trace.c cmd.c common.c cvar.c files.c md4.c md5.c msg.c net_chan.c \
+    net_ip.c huffman.c q_math.c q_shared.c unzip.c ioapi.c vm.c \
+    vm_interpreted.c) \
+  $(filter-out code/server/sv_rankings.c, $(wildcard code/server/*.c)) \
+  $(wildcard code/botlib/*.c) \
+  $(addprefix code/sys/, con_log.c con_tty.c sys_autoupdater.c sys_main.c sys_unix.c) \
+  $(wildcard $(ZLIB)/*.c)
+
+CLIENT := \
+  $(addprefix code/client/, cl_cgame.c cl_cin.c cl_console.c cl_input.c \
+    cl_keys.c cl_main.c cl_net_chan.c cl_parse.c cl_scrn.c cl_ui.c cl_avi.c \
+    snd_altivec.c snd_adpcm.c snd_dma.c snd_mem.c snd_mix.c snd_wavelet.c \
+    snd_main.c snd_codec.c snd_codec_wav.c snd_codec_ogg.c \
+    snd_openal.c) \
+  $(addprefix code/irix/, x11_glimp.c x11_input.c irix_snd.c profile.c) \
+  $(wildcard code/renderergl1/*.c) \
+  $(filter-out code/renderercommon/tr_subs.c, $(wildcard code/renderercommon/*.c)) \
+  $(wildcard $(JPEG)/j*.c) \
+  $(OGG)/src/bitwise.c $(OGG)/src/framing.c \
+  $(wildcard $(VORBIS)/lib/*.c)
+
+ifeq ($(OS),IRIX)
+  COMMON += code/irix/irix_compat.c
+endif
+
+# Native code the engine expects on the usual test machines
+ifneq (,$(filter x86_64 i686,$(shell uname -m)))
+  COMMON += code/qcommon/vm_x86.c code/asm/ftola.c code/asm/snapvector.c
+endif
+
+SERVER := $(addprefix code/null/, null_client.c null_input.c null_snddma.c)
+
+# The game itself, as native code.  bg_lib.c is only for the bytecode version.
+CGAME_SRC := \
+  code/cgame/cg_main.c code/game/bg_misc.c code/game/bg_pmove.c \
+  code/game/bg_slidemove.c code/cgame/cg_consolecmds.c \
+  code/cgame/cg_draw.c code/cgame/cg_drawtools.c code/cgame/cg_effects.c \
+  code/cgame/cg_ents.c code/cgame/cg_event.c code/cgame/cg_info.c \
+  code/cgame/cg_localents.c code/cgame/cg_marks.c code/cgame/cg_particles.c \
+  code/cgame/cg_players.c code/cgame/cg_playerstate.c \
+  code/cgame/cg_predict.c code/cgame/cg_scoreboard.c \
+  code/cgame/cg_servercmds.c code/cgame/cg_snapshot.c code/cgame/cg_view.c \
+  code/cgame/cg_weapons.c code/cgame/cg_syscalls.c code/qcommon/q_math.c \
+  code/qcommon/q_shared.c
+
+QAGAME_SRC := \
+  code/game/g_main.c code/game/ai_chat.c code/game/ai_cmd.c \
+  code/game/ai_dmnet.c code/game/ai_dmq3.c code/game/ai_main.c \
+  code/game/ai_team.c code/game/ai_vcmd.c code/game/bg_misc.c \
+  code/game/bg_pmove.c code/game/bg_slidemove.c \
+  code/game/g_active.c code/game/g_arenas.c code/game/g_bot.c \
+  code/game/g_client.c code/game/g_cmds.c code/game/g_combat.c \
+  code/game/g_items.c code/game/g_mem.c code/game/g_misc.c \
+  code/game/g_missile.c code/game/g_mover.c code/game/g_session.c \
+  code/game/g_spawn.c code/game/g_svcmds.c code/game/g_target.c \
+  code/game/g_team.c code/game/g_trigger.c code/game/g_utils.c \
+  code/game/g_weapon.c code/game/g_syscalls.c code/qcommon/q_math.c \
+  code/qcommon/q_shared.c
+
+UI_SRC := \
+  code/q3_ui/ui_main.c code/game/bg_misc.c \
+  code/q3_ui/ui_addbots.c code/q3_ui/ui_atoms.c code/q3_ui/ui_cdkey.c \
+  code/q3_ui/ui_cinematics.c code/q3_ui/ui_confirm.c code/q3_ui/ui_connect.c \
+  code/q3_ui/ui_controls2.c code/q3_ui/ui_credits.c code/q3_ui/ui_demo2.c \
+  code/q3_ui/ui_display.c code/q3_ui/ui_gameinfo.c code/q3_ui/ui_ingame.c \
+  code/q3_ui/ui_loadconfig.c code/q3_ui/ui_menu.c code/q3_ui/ui_mfield.c \
+  code/q3_ui/ui_mods.c code/q3_ui/ui_network.c code/q3_ui/ui_options.c \
+  code/q3_ui/ui_playermodel.c code/q3_ui/ui_players.c \
+  code/q3_ui/ui_playersettings.c code/q3_ui/ui_preferences.c \
+  code/q3_ui/ui_qmenu.c code/q3_ui/ui_removebots.c \
+  code/q3_ui/ui_saveconfig.c code/q3_ui/ui_serverinfo.c \
+  code/q3_ui/ui_servers2.c code/q3_ui/ui_setup.c code/q3_ui/ui_sound.c \
+  code/q3_ui/ui_sparena.c code/q3_ui/ui_specifyserver.c \
+  code/q3_ui/ui_splevel.c code/q3_ui/ui_sppostgame.c code/q3_ui/ui_spskill.c \
+  code/q3_ui/ui_startserver.c code/q3_ui/ui_team.c \
+  code/q3_ui/ui_teamorders.c code/q3_ui/ui_video.c code/ui/ui_syscalls.c \
+  code/qcommon/q_math.c code/qcommon/q_shared.c
+
+CLIENT_OBJS := $(patsubst %.c, $(B)/client/%.o, $(COMMON) $(CLIENT))
+SERVER_OBJS := $(patsubst %.c, $(B)/server/%.o, $(COMMON) $(SERVER))
+
+#############################################################################
+# RULES
+#############################################################################
+
+.PHONY: all client server modules clean
+
+all: client server
+client: $(B)/ioquake3
+server: $(B)/ioq3ded
+
+$(B)/ioquake3: $(CLIENT_OBJS)
+	@echo "LD $@"
+	$(Q)$(CC) $(LDFLAGS) -o $@ $(CLIENT_OBJS) -lGL $(XLIBS) $(PLATLIBS) -lm
+
+$(B)/ioq3ded: $(SERVER_OBJS)
+	@echo "LD $@"
+	$(Q)$(CC) $(LDFLAGS) -o $@ $(SERVER_OBJS) $(filter-out -laudio,$(PLATLIBS)) -lm
+
+# Depending on this file means that changed flags take effect
+$(B)/client/%.o: %.c Makefile.irix
+	@mkdir -p $(@D)
+	@echo "CC $<"
+	$(Q)$(CC) $(CFLAGS) $(DEPFLAGS) $(DEFS) $(INCS) -c -o $@ $<
+
+$(B)/server/%.o: %.c Makefile.irix
+	@mkdir -p $(@D)
+	@echo "DED_CC $<"
+	$(Q)$(CC) $(CFLAGS) $(DEPFLAGS) $(DEFS) -DDEDICATED $(INCS) -c -o $@ $<
+
+# The modules share function names with the engine, so only export the two entry
+# points, or they would end up calling the engine's versions
+ifeq ($(OS),IRIX)
+  SOFLAGS := -shared -Wl,-exported_symbol,vmMain -Wl,-exported_symbol,dllEntry
+else
+  PIC     := -fPIC -fvisibility=hidden
+  SOFLAGS := -shared
+endif
+
+modules: $(B)/baseq3/cgame.so $(B)/baseq3/qagame.so $(B)/baseq3/ui.so
+
+define MODULE
+$(B)/baseq3/$(1).so: $(patsubst %.c, $(B)/$(1)/%.o, $(2))
+	@mkdir -p $$(@D)
+	@echo "LD $$@"
+	$$(Q)$$(CC) $$(LDFLAGS) $$(SOFLAGS) -o $$@ $$^ -lm
+
+$(B)/$(1)/%.o: %.c Makefile.irix
+	@mkdir -p $$(@D)
+	@echo "$(1) $$<"
+	$$(Q)$$(CC) $$(CFLAGS) $$(PIC) $$(DEPFLAGS) $(3) -c -o $$@ $$<
+endef
+
+$(eval $(call MODULE,cgame,$(CGAME_SRC),-DCGAME))
+$(eval $(call MODULE,qagame,$(QAGAME_SRC),-DQAGAME))
+$(eval $(call MODULE,ui,$(UI_SRC),-DUI))
+
+clean:
+	rm -rf $(B)
+
+-include $(CLIENT_OBJS:.o=.d) $(SERVER_OBJS:.o=.d)

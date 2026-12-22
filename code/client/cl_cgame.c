@@ -701,6 +701,43 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 }
 
 
+#ifdef USE_NATIVE_X11
+void Sys_ProfileStart( void );		// code/irix/profile.c
+
+/*
+====================
+CL_CgameTracedSystemCalls
+
+Writes every call that the cgame makes, and what it got back, to the file named
+by cl_cgameTrace, for comparing two machines
+====================
+*/
+static FILE	*cl_traceFile;
+static int	cl_traceLines;
+
+static intptr_t CL_CgameTracedSystemCalls( intptr_t *args ) {
+	int			a[7], i;
+	intptr_t	ret;
+
+	for ( i = 0; i < 7; i++ ) {
+		a[i] = (int)args[i];
+	}
+
+	ret = CL_CgameSystemCalls( args );
+
+	if ( cl_traceFile && cl_traceLines < 150000 ) {
+		cl_traceLines++;
+		fprintf( cl_traceFile, "%d %08x %08x %08x %08x %08x %08x = %08x\n",
+			a[0], a[1], a[2], a[3], a[4], a[5], a[6], (int)ret );
+		if ( a[0] == CG_R_RENDERSCENE ) {
+			fflush( cl_traceFile );
+		}
+	}
+
+	return ret;
+}
+#endif
+
 /*
 ====================
 CL_InitCGame
@@ -733,7 +770,18 @@ void CL_InitCGame( void ) {
 			interpret = VMI_COMPILED;
 	}
 
+#ifdef USE_NATIVE_X11
+	{
+		const char *trace = Cvar_Get( "cl_cgameTrace", "", CVAR_INIT )->string;
+
+		if ( trace[0] && !cl_traceFile ) {
+			cl_traceFile = fopen( trace, "w" );
+		}
+		cgvm = VM_Create( "cgame", trace[0] ? CL_CgameTracedSystemCalls : CL_CgameSystemCalls, interpret );
+	}
+#else
 	cgvm = VM_Create( "cgame", CL_CgameSystemCalls, interpret );
+#endif
 	if ( !cgvm ) {
 		Com_Error( ERR_DROP, "VM_Create on cgame failed" );
 	}
@@ -1039,6 +1087,9 @@ void CL_SetCGameTime( void ) {
 
 		if (!clc.timeDemoStart) {
 			clc.timeDemoStart = clc.timeDemoLastFrame = now;
+#ifdef USE_NATIVE_X11
+			Sys_ProfileStart();
+#endif
 			clc.timeDemoMinDuration = INT_MAX;
 			clc.timeDemoMaxDuration = 0;
 		}

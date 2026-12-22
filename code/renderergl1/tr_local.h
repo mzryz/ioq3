@@ -1033,6 +1033,14 @@ extern	cvar_t	*r_roundImagesDown;
 extern	cvar_t	*r_colorMipLevels;				// development aid to see texture mip usage
 extern	cvar_t	*r_picmip;						// controls picmip values
 extern	cvar_t	*r_finish;
+#ifdef USE_NATIVE_X11
+extern cvar_t	*r_skyDebug;		// write the geometry of this many skies to stderr
+extern cvar_t	*r_skyCull;		// don't send sky triangles that are out of view
+extern cvar_t	*r_skyPrimitives;	// how to send the sky: 0 = like everything else, 1 = glDrawElements, 2 = glBegin(GL_TRIANGLES)
+extern cvar_t	*r_skyDepth;		// 1 = give the sky a depth range that isn't empty
+extern cvar_t	*r_clearOrder;		// when to clear depth relative to setting up a 3D view
+extern cvar_t	*r_viewDebug;		// report on this many 3D views
+#endif
 extern	cvar_t	*r_textureMode;
 extern	cvar_t	*r_offsetFactor;
 extern	cvar_t	*r_offsetUnits;
@@ -1468,8 +1476,16 @@ RENDERER BACK END COMMAND QUEUE
 
 #define	MAX_RENDER_COMMANDS	0x40000
 
+// drawSurfsCommand_t contains doubles, which need more than pointer alignment
+// on some 32 bit platforms.  The padding is relative to the start of the list,
+// so the union keeps that aligned too.
+#define	RENDER_COMMAND_ALIGN	8
+
 typedef struct {
-	byte	cmds[MAX_RENDER_COMMANDS];
+	union {
+		byte	cmds[MAX_RENDER_COMMANDS];
+		double	align;
+	} u;
 	int		used;
 } renderCommandList_t;
 

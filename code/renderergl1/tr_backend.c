@@ -407,6 +407,71 @@ static void SetViewportAndScissor( void ) {
 		backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight );
 }
 
+#ifdef USE_NATIVE_X11
+static qboolean viewDebugActive = qfalse;
+
+/*
+=================
+RB_ViewDebugSample
+
+Report any GL errors, and what's in the framebuffer at a few places in the view
+=================
+*/
+static void RB_ViewDebugSample( const char *when ) {
+	int i, err;
+
+	if ( !viewDebugActive ) {
+		return;
+	}
+
+	for ( i = 0; i < 8 && ( err = qglGetError() ) != GL_NO_ERROR; i++ ) {
+		ri.Printf( PRINT_ALL, "  %s: GL error 0x%x\n", when, err );
+	}
+
+	for ( i = 1; i <= 3; i++ ) {
+		int x = backEnd.viewParms.viewportX + backEnd.viewParms.viewportWidth * i / 4;
+		int y = backEnd.viewParms.viewportY + backEnd.viewParms.viewportHeight * i / 4;
+		byte color[4] = { 0, 0, 0, 0 };
+		float depth = -1;
+
+		qglReadPixels( x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, color );
+		qglReadPixels( x, y, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth );
+		ri.Printf( PRINT_ALL, "  %s: (%d,%d) color %d %d %d %d depth %f\n", when, x, y,
+			color[0], color[1], color[2], color[3], depth );
+	}
+}
+
+/*
+=================
+RB_ViewDebugBegin
+=================
+*/
+static void RB_ViewDebugBegin( void ) {
+	const float *p = backEnd.viewParms.projectionMatrix;
+	const float *m = backEnd.viewParms.world.modelMatrix;
+	int i, err;
+
+	if ( r_viewDebug->integer <= 0 ) {
+		return;
+	}
+	ri.Cvar_Set( "r_viewDebug", va( "%d", r_viewDebug->integer - 1 ) );
+	viewDebugActive = qtrue;
+
+	ri.Printf( PRINT_ALL, "3D view %d %d %dx%d fov %f %f zFar %f rdflags %d\n",
+		backEnd.viewParms.viewportX, backEnd.viewParms.viewportY,
+		backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight,
+		backEnd.viewParms.fovX, backEnd.viewParms.fovY, backEnd.viewParms.zFar,
+		backEnd.refdef.rdflags );
+	for ( i = 0; i < 4; i++ ) {
+		ri.Printf( PRINT_ALL, "  proj %10.4f %10.4f %10.4f %10.4f   view %10.4f %10.4f %10.4f %10.4f\n",
+			p[i], p[i+4], p[i+8], p[i+12], m[i], m[i+4], m[i+8], m[i+12] );
+	}
+	for ( i = 0; i < 8 && ( err = qglGetError() ) != GL_NO_ERROR; i++ ) {
+		ri.Printf( PRINT_ALL, "  from earlier 2D drawing: GL error 0x%x\n", err );
+	}
+}
+#endif
+
 /*
 =================
 RB_BeginDrawingView
@@ -434,6 +499,17 @@ void RB_BeginDrawingView (void) {
 	//
 	// set the modelview matrix for the viewer
 	//
+#ifdef USE_NATIVE_X11
+	// Clearing depth after the viewport has been set corrupts the display on
+	// some SGI hardware (ioquake3 bug 5097).
+	// 0 = clear afterwards, 1 = clear before, but only within the view,
+	// 2 = clear before, using whatever scissor was last set
+	RB_ViewDebugBegin();
+	if ( r_clearOrder->integer == 1 ) {
+		qglScissor( backEnd.viewParms.viewportX, backEnd.viewParms.viewportY,
+			backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight );
+	} else if ( r_clearOrder->integer != 2 )
+#endif
 	SetViewportAndScissor();
 
 	// ensures that depth writes are enabled for the depth clear
@@ -455,6 +531,13 @@ void RB_BeginDrawingView (void) {
 #endif
 	}
 	qglClear( clearBits );
+
+#ifdef USE_NATIVE_X11
+	if ( r_clearOrder->integer == 1 || r_clearOrder->integer == 2 ) {
+		SetViewportAndScissor();
+	}
+	RB_ViewDebugSample( "after clear" );
+#endif
 
 	if ( ( backEnd.refdef.rdflags & RDF_HYPERSPACE ) )
 	{
@@ -922,6 +1005,14 @@ const void	*RB_DrawSurfs( const void *data ) {
 
 	RB_RenderDrawSurfList( cmd->drawSurfs, cmd->numDrawSurfs );
 
+#ifdef USE_NATIVE_X11
+	if ( viewDebugActive ) {
+		ri.Printf( PRINT_ALL, "  %d surfaces\n", cmd->numDrawSurfs );
+	}
+	RB_ViewDebugSample( "after drawing" );
+	viewDebugActive = qfalse;
+#endif
+
 	return (const void *)(cmd + 1);
 }
 
@@ -1109,7 +1200,7 @@ void RB_ExecuteRenderCommands( const void *data ) {
 	t1 = ri.Milliseconds ();
 
 	while ( 1 ) {
-		data = PADP(data, sizeof(void *));
+		data = PADP(data, RENDER_COMMAND_ALIGN);
 
 		switch ( *(const int *)data ) {
 		case RC_SET_COLOR:

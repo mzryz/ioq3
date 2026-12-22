@@ -1,0 +1,20 @@
+#!/bin/ksh
+# Play on the Octane's own screen.  Settings live in home/baseq3/q3config.cfg.
+# Anything after ./play is passed on, for example: ./play +map q3dm1
+cd `dirname $0` || exit 1
+umask 022
+HERE=`pwd`
+BIN=${BIN:-$HERE/build/IRIX/ioquake3}
+Q3=${Q3:-$HOME/.q3a}
+DISPLAY=${SCREEN:-:0}
+export DISPLAY
+
+# Run the game as native code, which is much faster.  It isn't allowed in pure
+# mode, so that's off for games started here; pure servers still get bytecode.
+MODULES=${MODULES:-$HERE/build/IRIX/baseq3}
+if [ -f $MODULES/cgame.so -a -f $MODULES/qagame.so -a -f $MODULES/ui.so ]; then
+	cp $MODULES/*.so $HERE/home/baseq3/ && chmod 755 $HERE/home/baseq3/*.so
+	NATIVE="+set sv_pure 0 +set vm_cgame 0 +set vm_game 0 +set vm_ui 0"
+fi
+
+exec $BIN +set fs_basepath $Q3 +set fs_homepath $HERE/home $NATIVE "$@" > play.log 2>&1

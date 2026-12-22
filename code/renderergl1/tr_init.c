@@ -123,6 +123,14 @@ cvar_t	*r_showtris;
 cvar_t	*r_showsky;
 cvar_t	*r_shownormals;
 cvar_t	*r_finish;
+#ifdef USE_NATIVE_X11
+cvar_t	*r_skyDebug;
+cvar_t	*r_skyCull;
+cvar_t	*r_skyPrimitives;
+cvar_t	*r_skyDepth;
+cvar_t	*r_clearOrder;
+cvar_t	*r_viewDebug;
+#endif
 cvar_t	*r_clear;
 cvar_t	*r_swapInterval;
 cvar_t	*r_textureMode;
@@ -1082,6 +1090,14 @@ void R_Register( void )
 	r_dynamiclight = ri.Cvar_Get( "r_dynamiclight", "1", CVAR_ARCHIVE );
 	r_dlightBacks = ri.Cvar_Get( "r_dlightBacks", "1", CVAR_ARCHIVE );
 	r_finish = ri.Cvar_Get ("r_finish", "0", CVAR_ARCHIVE);
+#ifdef USE_NATIVE_X11
+	r_skyDebug = ri.Cvar_Get( "r_skyDebug", "0", 0 );
+	r_skyCull = ri.Cvar_Get( "r_skyCull", "1", 0 );
+	r_skyPrimitives = ri.Cvar_Get( "r_skyPrimitives", "0", 0 );
+	r_skyDepth = ri.Cvar_Get( "r_skyDepth", "0", 0 );
+	r_clearOrder = ri.Cvar_Get( "r_clearOrder", "2", 0 );
+	r_viewDebug = ri.Cvar_Get( "r_viewDebug", "0", 0 );
+#endif
 	r_textureMode = ri.Cvar_Get( "r_textureMode", "GL_LINEAR_MIPMAP_LINEAR", CVAR_ARCHIVE );
 	r_swapInterval = ri.Cvar_Get( "r_swapInterval", "0",
 					CVAR_ARCHIVE | CVAR_LATCH );

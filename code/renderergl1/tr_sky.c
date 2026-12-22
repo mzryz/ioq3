@@ -379,6 +379,41 @@ static void DrawSkySide( struct image_s *image, const int mins[2], const int max
 
 	GL_Bind( image );
 
+#ifdef USE_NATIVE_X11
+	if ( r_skyCull->integer ) {
+		// see R_CullSkyTriangles
+		qglBegin( GL_QUADS );
+		for ( t = mins[1]+HALF_SKY_SUBDIVISIONS; t < maxs[1]+HALF_SKY_SUBDIVISIONS; t++ )
+		{
+			for ( s = mins[0]+HALF_SKY_SUBDIVISIONS; s < maxs[0]+HALF_SKY_SUBDIVISIONS; s++ )
+			{
+				static const int	corner[4][2] = { {0,0}, {1,0}, {1,1}, {0,1} };
+				int					i, j, outside = 15;
+
+				for ( i = 0; i < 4; i++ ) {
+					// the points are relative to the eye
+					const float *p = s_skyPoints[t+corner[i][0]][s+corner[i][1]];
+
+					for ( j = 0; j < 4; j++ ) {
+						if ( DotProduct( p, backEnd.viewParms.frustum[j].normal ) >= 0 ) {
+							outside &= ~( 1 << j );
+						}
+					}
+				}
+				if ( outside ) {
+					continue;
+				}
+				for ( i = 0; i < 4; i++ ) {
+					qglTexCoord2fv( s_skyTexCoords[t+corner[i][0]][s+corner[i][1]] );
+					qglVertex3fv( s_skyPoints[t+corner[i][0]][s+corner[i][1]] );
+				}
+			}
+		}
+		qglEnd();
+		return;
+	}
+#endif
+
 	for ( t = mins[1]+HALF_SKY_SUBDIVISIONS; t < maxs[1]+HALF_SKY_SUBDIVISIONS; t++ )
 	{
 		qglBegin( GL_TRIANGLE_STRIP );
@@ -767,6 +802,47 @@ void RB_DrawSun( float scale, shader_t *shader ) {
 
 
 
+#ifdef USE_NATIVE_X11
+/*
+================
+R_CullSkyTriangles
+
+The sky surrounds the viewer, so some of its triangles reach from in front of
+the eye to behind it, and project to enormous coordinates.  They can't be seen,
+but VPro doesn't clip all of them properly.  Drop everything that is out of view.
+================
+*/
+static void R_CullSkyTriangles( void ) {
+	static byte	outside[SHADER_MAX_VERTEXES];
+	int			i, j, numIndexes;
+
+	for ( i = 0; i < tess.numVertexes; i++ ) {
+		outside[i] = 0;
+		for ( j = 0; j < 4; j++ ) {
+			const cplane_t *plane = &backEnd.viewParms.frustum[j];
+
+			if ( DotProduct( tess.xyz[i], plane->normal ) - plane->dist < 0 ) {
+				outside[i] |= 1 << j;
+			}
+		}
+	}
+
+	numIndexes = 0;
+	for ( i = 0; i + 2 < tess.numIndexes; i += 3 ) {
+		glIndex_t a = tess.indexes[i], b = tess.indexes[i+1], c = tess.indexes[i+2];
+
+		// all three corners are beyond the same side of the view
+		if ( outside[a] & outside[b] & outside[c] ) {
+			continue;
+		}
+		tess.indexes[numIndexes++] = a;
+		tess.indexes[numIndexes++] = b;
+		tess.indexes[numIndexes++] = c;
+	}
+	tess.numIndexes = numIndexes;
+}
+#endif
+
 /*
 ================
 RB_StageIteratorSky
@@ -792,6 +868,11 @@ void RB_StageIteratorSky( void ) {
 	if ( r_showsky->integer ) {
 		qglDepthRange( 0.0, 0.0 );
 	} else {
+#ifdef USE_NATIVE_X11
+		if ( r_skyDepth->integer ) {
+			qglDepthRange( 0.9999, 1.0 );
+		} else
+#endif
 		qglDepthRange( 1.0, 1.0 );
 	}
 
@@ -812,6 +893,32 @@ void RB_StageIteratorSky( void ) {
 	// generate the vertexes for all the clouds, which will be drawn
 	// by the generic shader routine
 	R_BuildCloudData( &tess );
+
+#ifdef USE_NATIVE_X11
+	if ( r_skyCull->integer ) {
+		R_CullSkyTriangles();
+	}
+#endif
+
+#ifdef USE_NATIVE_X11
+	if ( r_skyDebug->integer > 0 ) {
+		int i;
+
+		ri.Cvar_Set( "r_skyDebug", va( "%d", r_skyDebug->integer - 1 ) );
+		fprintf( stderr, "SKY %s verts %d indexes %d zFar %f\n", tess.shader->name,
+			tess.numVertexes, tess.numIndexes, backEnd.viewParms.zFar );
+		for ( i = 0; i < 6; i++ ) {
+			fprintf( stderr, "SKYFACE %d s %f %f t %f %f\n", i, sky_mins[0][i], sky_maxs[0][i], sky_mins[1][i], sky_maxs[1][i] );
+		}
+		for ( i = 0; i < tess.numVertexes; i++ ) {
+			fprintf( stderr, "SKYVERT %d %.3f %.3f %.3f st %.4f %.4f\n", i, tess.xyz[i][0], tess.xyz[i][1], tess.xyz[i][2],
+				tess.texCoords[i][0][0], tess.texCoords[i][0][1] );
+		}
+		for ( i = 0; i + 2 < tess.numIndexes; i += 3 ) {
+			fprintf( stderr, "SKYTRI %d %d %d\n", (int)tess.indexes[i], (int)tess.indexes[i+1], (int)tess.indexes[i+2] );
+		}
+	}
+#endif
 
 	RB_StageIteratorGeneric();
 

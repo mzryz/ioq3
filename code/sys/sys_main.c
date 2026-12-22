@@ -35,7 +35,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <emscripten/emscripten.h>
 #endif
 
-#ifndef DEDICATED
+#if !defined(DEDICATED) && !defined(USE_NATIVE_X11)
 #ifdef USE_INTERNAL_SDL_HEADERS
 #	include "SDL.h"
 #	include "SDL_cpuinfo.h"
@@ -116,7 +116,7 @@ Restart the input subsystem
 */
 void Sys_In_Restart_f( void )
 {
-#ifndef DEDICATED
+#if !defined(DEDICATED) && !defined(USE_NATIVE_X11)
 	if( !SDL_WasInit( SDL_INIT_VIDEO ) )
 	{
 		Com_Printf( "in_restart: Cannot restart input while video is shutdown\n" );
@@ -146,7 +146,7 @@ Sys_GetClipboardData
 */
 char *Sys_GetClipboardData(void)
 {
-#ifdef DEDICATED
+#if defined(DEDICATED) || defined(USE_NATIVE_X11)
 	return NULL;
 #else
 	char *data = NULL;
@@ -304,7 +304,7 @@ static Q_NO_RETURN void Sys_Exit( int exitCode )
 {
 	CON_Shutdown( );
 
-#ifndef DEDICATED
+#if !defined(DEDICATED) && !defined(USE_NATIVE_X11)
 	SDL_Quit( );
 #endif
 
@@ -340,7 +340,7 @@ cpuFeatures_t Sys_GetProcessorFeatures( void )
 {
 	cpuFeatures_t features = 0;
 
-#ifndef DEDICATED
+#if !defined(DEDICATED) && !defined(USE_NATIVE_X11)
 	if( SDL_HasRDTSC( ) )      features |= CF_RDTSC;
 	if( SDL_Has3DNow( ) )      features |= CF_3DNOW;
 	if( SDL_HasMMX( ) )        features |= CF_MMX;
@@ -777,6 +777,23 @@ void Sys_SigHandler( int signal )
 		Sys_Exit( 2 );
 }
 
+#if defined(USE_NATIVE_X11) && !defined(DEDICATED)
+static volatile sig_atomic_t quitSignal = 0;
+
+/*
+=================
+Sys_QuitSignalHandler
+
+Shutting down from inside a signal handler can deadlock if the signal arrived
+while Xlib or OpenGL held a lock, so let the main loop do it between frames
+=================
+*/
+static void Sys_QuitSignalHandler( int signal )
+{
+	quitSignal = signal;
+}
+#endif
+
 /*
 =================
 main
@@ -794,7 +811,7 @@ int main( int argc, char **argv )
 	Sys_LaunchAutoupdater(argc, argv);
 #endif
 
-#ifndef DEDICATED
+#if !defined(DEDICATED) && !defined(USE_NATIVE_X11)
 	// SDL version check
 
 	// Compile time
@@ -883,15 +900,28 @@ int main( int argc, char **argv )
 
 	signal( SIGILL, Sys_SigHandler );
 	signal( SIGFPE, Sys_SigHandler );
+#ifndef __sgi	// has its own handler, see sys_unix.c
 	signal( SIGSEGV, Sys_SigHandler );
+#endif
 	signal( SIGTERM, Sys_SigHandler );
 	signal( SIGINT, Sys_SigHandler );
+
+#if defined(USE_NATIVE_X11) && !defined(DEDICATED)
+	signal( SIGTERM, Sys_QuitSignalHandler );
+	signal( SIGINT, Sys_QuitSignalHandler );
+	signal( SIGHUP, Sys_QuitSignalHandler );
+#endif
 
 #ifdef __EMSCRIPTEN__
 	emscripten_set_main_loop( Com_Frame, 0, 1 );
 #else
 	while( 1 )
 	{
+#if defined(USE_NATIVE_X11) && !defined(DEDICATED)
+		if( quitSignal )
+			Sys_SigHandler( quitSignal );
+#endif
+
 		Com_Frame( );
 	}
 #endif

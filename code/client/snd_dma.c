@@ -34,6 +34,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "client.h"
 
 void S_Update_( void );
+#ifdef USE_NATIVE_X11
+int SNDDMA_MaxAhead( void );		// code/irix/irix_snd.c
+#endif
 void S_Base_StopAllSounds(void);
 void S_Base_StopBackgroundTrack( void );
 
@@ -1326,6 +1329,14 @@ void S_Update_(void) {
 	if (op < ma) {
 		ma = op;
 	}
+
+#ifdef USE_NATIVE_X11
+	// everything ahead of the current position is mixed again each frame, so
+	// don't go further than the output can take before the next one
+	if ( SNDDMA_MaxAhead() > 0 && ma > SNDDMA_MaxAhead() ) {
+		ma = SNDDMA_MaxAhead();
+	}
+#endif
 
 	// mix ahead of current position
 	endtime = s_soundtime + ma;

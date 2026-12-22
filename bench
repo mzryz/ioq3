@@ -1,0 +1,66 @@
+#!/bin/ksh
+# Rebuild, then replay the same recorded match (demo "four") with different
+# settings and report the frame rates.  Nothing waits for the monitor, except in
+# the "vsync" run, so the window stays still or black while the others measure.
+cd `dirname $0` || exit 1
+umask 022
+HERE=`pwd`
+OUT=$HERE/bench-results
+BIN=${BIN:-$HERE/build/IRIX/ioquake3}
+Q3=${Q3:-$HOME/.q3a}
+LIMIT=${LIMIT:-240}
+DISPLAY=${SCREEN:-:0}
+export DISPLAY
+[ -n "$NOBUILD" ] || ./b || exit 1
+mkdir -p $OUT || exit 1
+
+ARGS="+set fs_basepath $Q3 +set com_introplayed 1 +set r_fullscreen 0 +set r_mode 3 +set com_maxfps 0 +set r_fastsky 0 +set cg_draw2D 1 +set cg_drawGun 1 +set cg_simpleItems 0 +set cg_shadows 1 +set cg_marks 1 +set timedemo 1 +set nextdemo quit"
+
+# watch PID NAME
+watch() {
+	n=0
+	while kill -0 $1 2>/dev/null; do
+		if [ $n -ge $LIMIT ]; then
+			echo "  $2: still going after $LIMIT seconds, stopping it"
+			kill $1; sleep 3; kill -9 $1 2>/dev/null
+			break
+		fi
+		sleep 1
+		n=`expr $n + 1`
+	done
+	wait $1 2>/dev/null
+}
+
+# run NAME [settings]
+run() {
+	name=$1; shift
+	mkdir -p $OUT/$name
+	$BIN $ARGS +set fs_homepath $OUT/$name +set r_noSwap 1 "$@" +demo four > $OUT/$name.log 2>&1 &
+	watch $! $name
+	echo "$name: `grep 'frames.*seconds.*fps' $OUT/$name.log`"
+}
+
+# run it with the game as native code instead of interpreted bytecode
+MODULES=${MODULES:-$HERE/build/IRIX/baseq3}
+native() {
+	name=$1
+	mkdir -p $OUT/$name/baseq3
+	cp $MODULES/*.so $OUT/$name/baseq3/ || exit 1
+	chmod 755 $OUT/$name/baseq3/*.so
+	run "$@" +set vm_cgame 0 +set vm_ui 0 +set vm_game 0
+}
+
+# note which functions use the time during the next run
+profile() {
+	IOQ3_PROFILE=$OUT/$1.prof
+	export IOQ3_PROFILE
+}
+
+run normal
+native native
+native native-nosound  +set s_initsound 0
+native native-nodraw   +set r_skipBackEnd 1
+native native-big      +set r_mode 8
+profile native-prof;   native native-prof
+chmod -R a+rX $OUT
+echo "DONE"

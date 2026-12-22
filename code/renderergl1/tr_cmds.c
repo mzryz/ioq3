@@ -81,7 +81,7 @@ void R_IssueRenderCommands( qboolean runPerformanceCounters ) {
 	cmdList = &backEndData->commands;
 	assert(cmdList);
 	// add an end-of-list command
-	*(int *)(cmdList->cmds + cmdList->used) = RC_END_OF_LIST;
+	*(int *)(cmdList->u.cmds + cmdList->used) = RC_END_OF_LIST;
 
 	// clear it out, in case this is a sync and not a buffer flip
 	cmdList->used = 0;
@@ -93,7 +93,7 @@ void R_IssueRenderCommands( qboolean runPerformanceCounters ) {
 	// actually start the commands going
 	if ( !r_skipBackEnd->integer ) {
 		// let it start on the new batch
-		RB_ExecuteRenderCommands( cmdList->cmds );
+		RB_ExecuteRenderCommands( cmdList->u.cmds );
 	}
 }
 
@@ -123,7 +123,7 @@ void *R_GetCommandBufferReserved( int bytes, int reservedBytes ) {
 	renderCommandList_t	*cmdList;
 
 	cmdList = &backEndData->commands;
-	bytes = PAD(bytes, sizeof(void *));
+	bytes = PAD(bytes, RENDER_COMMAND_ALIGN);
 
 	// always leave room for the end of list command
 	if ( cmdList->used + bytes + sizeof( int ) + reservedBytes > MAX_RENDER_COMMANDS ) {
@@ -137,7 +137,7 @@ void *R_GetCommandBufferReserved( int bytes, int reservedBytes ) {
 
 	cmdList->used += bytes;
 
-	return cmdList->cmds + cmdList->used - bytes;
+	return cmdList->u.cmds + cmdList->used - bytes;
 }
 
 /*
@@ -148,7 +148,7 @@ returns NULL if there is not enough space for important commands
 =============
 */
 void *R_GetCommandBuffer( int bytes ) {
-	return R_GetCommandBufferReserved( bytes, PAD( sizeof( swapBuffersCommand_t ), sizeof(void *) ) );
+	return R_GetCommandBufferReserved( bytes, PAD( sizeof( swapBuffersCommand_t ), RENDER_COMMAND_ALIGN ) );
 }
 
 
