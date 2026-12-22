@@ -231,7 +231,7 @@ R_BindAnimatedImage
 
 =================
 */
-static void R_BindAnimatedImage( textureBundle_t *bundle ) {
+void R_BindAnimatedImage( textureBundle_t *bundle ) {
 	int64_t index;
 
 	if ( bundle->isVideoMap ) {
@@ -350,6 +350,10 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 	if (tess.shader->clampTime && tess.shaderTime >= tess.shader->clampTime) {
 		tess.shaderTime = tess.shader->clampTime;
 	}
+
+#ifdef USE_NATIVE_X11
+	RB_BeginStaticSurfaces();
+#endif
 
 
 }
@@ -838,6 +842,25 @@ static void ComputeColors( shaderStage_t *pStage )
 	}
 }
 
+#ifdef USE_NATIVE_X11
+/*
+===============
+RB_ConstantStageColor
+
+For stages where every vertex has the same color
+===============
+*/
+void RB_ConstantStageColor( shaderStage_t *pStage, byte color[4] )
+{
+	int numVertexes = tess.numVertexes;
+
+	tess.numVertexes = 1;
+	ComputeColors( pStage );
+	tess.numVertexes = numVertexes;
+	Com_Memcpy( color, tess.svars.colors[0], 4 );
+}
+#endif
+
 /*
 ===============
 ComputeTexCoords
@@ -1306,6 +1329,10 @@ void RB_EndSurface( void ) {
 	shaderCommands_t *input;
 
 	input = &tess;
+
+#ifdef USE_NATIVE_X11
+	RB_DrawStaticSurfaces();
+#endif
 
 	if (input->numIndexes == 0) {
 		return;

@@ -56,11 +56,14 @@ profile() {
 	export IOQ3_PROFILE
 }
 
-run normal
-native native
-native native-nosound  +set s_initsound 0
-native native-nodraw   +set r_skipBackEnd 1
-native native-big      +set r_mode 8
-profile native-prof;   native native-prof
+# best settings so far, against drawing on the same processor as the game
+native now-one      +set s_mixThread 1 +set r_smp 0
+native now-two      +set s_mixThread 1 +set r_smp 1
+native now-two-b    +set s_mixThread 1 +set r_smp 1
+native now-two-big  +set s_mixThread 1 +set r_smp 1 +set r_mode 8
+profile now-prof
+native now-prof     +set s_mixThread 1 +set r_smp 1
+unset IOQ3_PROFILE
+grep "Render thread:" $OUT/now-*.log | sed 's/.*bench-results.//'
 chmod -R a+rX $OUT
 echo "DONE"

@@ -133,6 +133,10 @@ static qboolean GLimp_HaveExtension( const char *list, const char *name )
 	return qfalse;
 }
 
+extern cvar_t *r_smp;
+static qboolean threadsAllowed;
+static volatile qboolean drawToFront;
+
 /*
 ===============
 GLimp_DestroyWindow
@@ -573,6 +577,10 @@ static qboolean GLimp_StartDriverAndSetMode( int mode, qboolean fullscreen, qboo
 	{
 		int errorBase, eventBase;
 
+		// this has to come before anything else that uses X
+		if( r_smp->integer && !threadsAllowed )
+			threadsAllowed = XInitThreads() ? qtrue : qfalse;
+
 		x11.dpy = XOpenDisplay( NULL );
 		if( !x11.dpy )
 		{
@@ -760,7 +768,59 @@ void GLimp_Init( qboolean fixedFunction )
 
 /*
 ===============
+GLimp_ThreadsAllowed
+
+Whether the window can be drawn to from another thread
+===============
+*/
+qboolean GLimp_ThreadsAllowed( void )
+{
+	return threadsAllowed;
+}
+
+/*
+===============
+GLimp_MakeCurrent
+
+Take or give up OpenGL for the calling thread
+===============
+*/
+qboolean GLimp_MakeCurrent( qboolean current )
+{
+	if( current )
+		return glXMakeCurrent( x11.dpy, x11.win, glxContext ) ? qtrue : qfalse;
+	return glXMakeCurrent( x11.dpy, None, NULL ) ? qtrue : qfalse;
+}
+
+/*
+===============
+GLimp_CheckFullscreen
+===============
+*/
+void GLimp_CheckFullscreen( void )
+{
+	// this belongs to the main thread, so note it for GLimp_EndFrame
+	drawToFront = !Q_stricmp( r_drawBuffer->string, "GL_FRONT" );
+
+	if( !r_fullscreen->modified )
+		return;
+	r_fullscreen->modified = qfalse;
+
+	if( r_fullscreen->integer && ri.Cvar_VariableIntegerValue( "in_nograb" ) )
+	{
+		ri.Printf( PRINT_ALL, "Fullscreen not allowed with in_nograb 1\n" );
+		ri.Cvar_Set( "r_fullscreen", "0" );
+		r_fullscreen->modified = qfalse;
+	}
+	else if( !!r_fullscreen->integer != x11.fullscreen )
+		ri.Cmd_ExecuteText( EXEC_APPEND, "vid_restart\n" );
+}
+
+/*
+===============
 GLimp_EndFrame
+
+May be called from the render thread
 ===============
 */
 void GLimp_EndFrame( void )
@@ -768,20 +828,6 @@ void GLimp_EndFrame( void )
 	// don't flip if drawing to front buffer
 	if( r_noSwap->integer )
 		glFlush();
-	else if( Q_stricmp( r_drawBuffer->string, "GL_FRONT" ) != 0 )
+	else if( !drawToFront )
 		glXSwapBuffers( x11.dpy, x11.win );
-
-	if( r_fullscreen->modified )
-	{
-		r_fullscreen->modified = qfalse;
-
-		if( r_fullscreen->integer && ri.Cvar_VariableIntegerValue( "in_nograb" ) )
-		{
-			ri.Printf( PRINT_ALL, "Fullscreen not allowed with in_nograb 1\n" );
-			ri.Cvar_Set( "r_fullscreen", "0" );
-			r_fullscreen->modified = qfalse;
-		}
-		else if( !!r_fullscreen->integer != x11.fullscreen )
-			ri.Cmd_ExecuteText( EXEC_APPEND, "vid_restart\n" );
-	}
 }

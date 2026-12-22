@@ -63,6 +63,14 @@ typedef struct dlight_s {
 
 // a trRefEntity_t has all the information passed in by
 // the client game, as well as some locally derived info
+// what the back end needs is double buffered, so that it can draw one frame
+// while the front end prepares the next
+#ifdef USE_NATIVE_X11
+#define	SMP_FRAMES		2
+#else
+#define	SMP_FRAMES		1
+#endif
+
 typedef struct {
 	refEntity_t	e;
 
@@ -329,6 +337,8 @@ typedef struct shader_s {
 
 	float		sort;					// lower numbered shaders draw before higher numbered
 
+	int			staticState;			// 0 = unknown, 1 = can be drawn from a list, 2 = can't
+
 	qboolean	defaultShader;			// we want to return index 0 if the shader failed to
 										// load for some reason, but R_FindShader should
 										// still keep a name allocated for it, so if
@@ -528,7 +538,7 @@ typedef struct srfGridMesh_s {
 	surfaceType_t	surfaceType;
 
 	// dynamic lighting information
-	int				dlightBits;
+	int				dlightBits[SMP_FRAMES];
 
 	// culling information
 	vec3_t			meshBounds[2];
@@ -558,7 +568,9 @@ typedef struct {
 	cplane_t	plane;
 
 	// dynamic lighting information
-	int			dlightBits;
+	int			dlightBits[SMP_FRAMES];
+
+	int			list;					// see tr_lists.c, 0 if there isn't one
 
 	// triangle definitions (no normals at points)
 	int			numPoints;
@@ -574,12 +586,14 @@ typedef struct {
 	surfaceType_t	surfaceType;
 
 	// dynamic lighting information
-	int				dlightBits;
+	int				dlightBits[SMP_FRAMES];
 
 	// culling information (FIXME: use this!)
 	vec3_t			bounds[2];
 	vec3_t			localOrigin;
 	float			radius;
+
+	int				list;				// see tr_lists.c, 0 if there isn't one
 
 	// triangle definitions
 	int				numIndexes;
@@ -876,6 +890,9 @@ typedef struct {
 	byte		color2D[4];
 	qboolean	vertexes2D;		// shader needs to be finished
 	trRefEntity_t	entity2D;	// currentEntity will point at this when doing 2D rendering
+	int			smpFrame;		// which half of the double buffered data to draw
+	int			frameCount;		// of the frame being drawn
+	int			dlightMask;		// 0 if the surface being drawn has no dynamic lights, or ~0
 } backEndState_t;
 
 /*
@@ -942,6 +959,7 @@ typedef struct {
 	vec3_t					sunDirection;
 
 	frontEndCounters_t		pc;
+	int						smpFrame;			// toggles between 0 and 1 if r_smp is on
 	int						frontEndMsec;		// not in pc due to clearing issue
 
 	//
@@ -1035,6 +1053,8 @@ extern	cvar_t	*r_picmip;						// controls picmip values
 extern	cvar_t	*r_finish;
 #ifdef USE_NATIVE_X11
 extern cvar_t	*r_skyDebug;		// write the geometry of this many skies to stderr
+extern cvar_t	*r_smp;			// draw on another processor
+extern cvar_t	*r_worldLists;	// keep the fixed parts of the map in display lists
 extern cvar_t	*r_skyCull;		// don't send sky triangles that are out of view
 extern cvar_t	*r_skyPrimitives;	// how to send the sky: 0 = like everything else, 1 = glDrawElements, 2 = glBegin(GL_TRIANGLES)
 extern cvar_t	*r_skyDepth;		// 1 = give the sky a depth range that isn't empty
@@ -1234,6 +1254,8 @@ typedef struct stageVars
 
 typedef struct shaderCommands_s 
 {
+	qboolean	useLists;			// surfaces in this batch may come from display lists
+
 	glIndex_t	indexes[SHADER_MAX_INDEXES] Q_ALIGN(16);
 	vec4_t		xyz[SHADER_MAX_VERTEXES] Q_ALIGN(16);
 	vec4_t		normal[SHADER_MAX_VERTEXES] Q_ALIGN(16);
@@ -1598,7 +1620,8 @@ typedef struct {
 extern	int		max_polys;
 extern	int		max_polyverts;
 
-extern	backEndData_t	*backEndData;	// the second one may not be allocated
+extern	backEndData_t	*backEndData;	// for the frame being prepared
+extern	backEndData_t	*backEndDataFrames[SMP_FRAMES];	// the second one may not be allocated
 
 
 void *R_GetCommandBuffer( int bytes );
@@ -1621,6 +1644,35 @@ void RE_TakeVideoFrame( int width, int height,
 		byte *captureBuffer, byte *encodeBuffer, qboolean motionJpeg );
 
 void R_DrawElements( int numIndexes, const glIndex_t *indexes );
+
+#ifdef USE_NATIVE_X11
+void R_WrapImports( void );
+void R_StartRenderThread( void );
+void R_StopRenderThread( void );
+qboolean R_HaveRenderThread( void );
+void R_WaitForRenderThread( void );
+void R_TakeContext( void );
+void R_DrawOnMainThread( qboolean always );
+qboolean R_DrawInBackground( const void *commands );
+
+qboolean GLimp_ThreadsAllowed( void );
+qboolean GLimp_MakeCurrent( qboolean current );
+void GLimp_CheckFullscreen( void );
+#else
+#define R_WaitForRenderThread()
+#define R_TakeContext()
+#define R_DrawOnMainThread( always )
+#endif
+
+#ifdef USE_NATIVE_X11
+void R_BuildWorldLists( world_t *world );
+void R_FreeWorldLists( void );
+void RB_BeginStaticSurfaces( void );
+qboolean RB_StaticSurface( int list, int dlightBits, int numVerts, int numIndexes );
+void RB_DrawStaticSurfaces( void );
+void RB_ConstantStageColor( shaderStage_t *pStage, byte color[4] );
+void R_BindAnimatedImage( textureBundle_t *bundle );
+#endif
 void VectorArrayNormalize( vec4_t *normals, unsigned int count );
 
 #ifdef idppc_altivec

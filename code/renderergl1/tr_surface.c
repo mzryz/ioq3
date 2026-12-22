@@ -228,7 +228,13 @@ static void RB_SurfaceTriangles( srfTriangles_t *srf ) {
 	int			dlightBits;
 	qboolean	needsNormal;
 
-	dlightBits = srf->dlightBits;
+#ifdef USE_NATIVE_X11
+	if ( RB_StaticSurface( srf->list, srf->dlightBits[backEnd.smpFrame] & backEnd.dlightMask, srf->numVerts, srf->numIndexes ) ) {
+		return;
+	}
+#endif
+
+	dlightBits = srf->dlightBits[backEnd.smpFrame] & backEnd.dlightMask;
 	tess.dlightBits |= dlightBits;
 
 	RB_CHECKOVERFLOW( srf->numVerts, srf->numIndexes );
@@ -783,9 +789,15 @@ static void RB_SurfaceFace( srfSurfaceFace_t *surf ) {
 	int			numPoints;
 	int			dlightBits;
 
+#ifdef USE_NATIVE_X11
+	if ( RB_StaticSurface( surf->list, surf->dlightBits[backEnd.smpFrame] & backEnd.dlightMask, surf->numPoints, surf->numIndices ) ) {
+		return;
+	}
+#endif
+
 	RB_CHECKOVERFLOW( surf->numPoints, surf->numIndices );
 
-	dlightBits = surf->dlightBits;
+	dlightBits = surf->dlightBits[backEnd.smpFrame] & backEnd.dlightMask;
 	tess.dlightBits |= dlightBits;
 
 	indices = ( unsigned * ) ( ( ( char  * ) surf ) + surf->ofsIndices );
@@ -877,7 +889,7 @@ static void RB_SurfaceGrid( srfGridMesh_t *cv ) {
 	int		*vDlightBits;
 	qboolean	needsNormal;
 
-	dlightBits = cv->dlightBits;
+	dlightBits = cv->dlightBits[backEnd.smpFrame] & backEnd.dlightMask;
 	tess.dlightBits |= dlightBits;
 
 	// determine the allowable discrepance

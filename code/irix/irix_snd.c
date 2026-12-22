@@ -185,26 +185,62 @@ void SNDDMA_Shutdown( void )
 
 #else
 
-// Lets the rest of the native backend be built and tested on other systems
+// Lets the rest of the native backend be built and tested on other systems.
+// With IOQ3_SOUND_FILE set, this acts as a device that takes the same amount of
+// sound each frame, and writes what it would have played to that file.
+
+#define TEST_FRAMES		512
+#define TEST_RING		16384
+
+static FILE *testFile;
 
 qboolean SNDDMA_Init( void )
 {
-	Com_Printf( "No sound output on this platform\n" );
-	return qfalse;
+	const char *path = getenv( "IOQ3_SOUND_FILE" );
+
+	if( !path || !( testFile = fopen( path, "wb" ) ) )
+	{
+		Com_Printf( "No sound output on this platform\n" );
+		return qfalse;
+	}
+
+	dma.channels = 2;
+	dma.samplebits = 16;
+	dma.isfloat = qfalse;
+	dma.speed = 22050;
+	dma.fullsamples = TEST_RING;
+	dma.samples = TEST_RING * 2;
+	dma.submission_chunk = 1;
+	dma.buffer = calloc( dma.samples, sizeof( short ) );
+	return dma.buffer != NULL;
 }
 
 int SNDDMA_GetDMAPos( void )
 {
-	return 0;
+	static int position;
+
+	if( !testFile )
+		return 0;
+
+	fwrite( (short *)dma.buffer + position * 2, 4, TEST_FRAMES, testFile );
+	position = ( position + TEST_FRAMES ) % TEST_RING;
+	return position * 2;
 }
 
 int SNDDMA_MaxAhead( void )
 {
-	return 0;
+	return testFile ? 1764 + 64 : 0;
 }
 
 void SNDDMA_Shutdown( void )
 {
+	if( testFile )
+	{
+		fclose( testFile );
+		testFile = NULL;
+		free( dma.buffer );
+		dma.buffer = NULL;
+	}
 }
 
 #endif

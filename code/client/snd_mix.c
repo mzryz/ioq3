@@ -24,6 +24,73 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "client.h"
 #include "snd_local.h"
 
+#ifdef USE_NATIVE_X11
+#include "../irix/worker.h"
+
+// The mixer works from its own copy of what is playing, so that it can run on
+// another processor while the game starts and moves sounds.  What it doesn't
+// copy is only changed after calling S_FinishMixing.
+static struct {
+	channel_t	channels[MAX_CHANNELS];
+	channel_t	loops[MAX_CHANNELS];
+	int			numLoops;
+	int			paintedtime;
+	int			endtime;
+	int			rawend[MAX_RAW_STREAMS];
+} mix;
+
+static worker_t *mixer;
+
+static void S_MixJob( void ) {
+	S_PaintChannels( mix.endtime );
+}
+
+void S_StartMixer( void ) {
+	if ( !mixer && Cvar_Get( "s_mixThread", "0", CVAR_ARCHIVE )->integer ) {
+		mixer = Worker_Create( "Sound mixer", S_MixJob );
+	}
+}
+
+void S_StopMixer( void ) {
+	Worker_Destroy( mixer );
+	mixer = NULL;
+}
+
+void S_FinishMixing( void ) {
+	Worker_Wait( mixer );
+}
+
+void S_MixInBackground( int endtime ) {
+	S_FinishMixing();
+
+	Com_Memcpy( mix.channels, s_channels, sizeof( mix.channels ) );
+	Com_Memcpy( mix.loops, loop_channels, numLoopChannels * sizeof( mix.loops[0] ) );
+	Com_Memcpy( mix.rawend, s_rawend, sizeof( mix.rawend ) );
+	mix.numLoops = numLoopChannels;
+	mix.paintedtime = s_paintedtime;
+	mix.endtime = endtime;
+	if ( s_paintedtime < endtime ) {
+		s_paintedtime = endtime;
+	}
+
+	// With the renderer in a thread of its own, both processors are busy, and
+	// the mixer would only interrupt it.  A video has to have each frame's
+	// sound in order.
+	if ( mixer && !Cvar_VariableIntegerValue( "r_threadActive" ) && !CL_VideoRecording() ) {
+		Worker_Run( mixer );
+	} else {
+		S_MixJob();
+	}
+}
+
+// from here on, everything uses the copy
+#define s_channels		mix.channels
+#define loop_channels	mix.loops
+#define numLoopChannels	mix.numLoops
+#define s_paintedtime	mix.paintedtime
+#define s_rawend		mix.rawend
+#endif
+
 static portable_samplepair_t paintbuffer[PAINTBUFFER_SIZE];
 static int snd_vol;
 

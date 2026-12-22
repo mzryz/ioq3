@@ -70,6 +70,10 @@ void R_PerformanceCounters( void ) {
 }
 
 
+#ifdef USE_NATIVE_X11
+static int	lastBackEndMsec;	// of the last frame the render thread finished
+#endif
+
 /*
 ====================
 R_IssueRenderCommands
@@ -86,9 +90,31 @@ void R_IssueRenderCommands( qboolean runPerformanceCounters ) {
 	// clear it out, in case this is a sync and not a buffer flip
 	cmdList->used = 0;
 
+#ifdef USE_NATIVE_X11
+	if ( runPerformanceCounters ) {
+		R_WaitForRenderThread();
+		GLimp_CheckFullscreen();
+		lastBackEndMsec = backEnd.pc.msec;
+	} else {
+		R_TakeContext();
+	}
+#endif
+
 	if ( runPerformanceCounters ) {
 		R_PerformanceCounters();
 	}
+
+	backEnd.smpFrame = tr.smpFrame;
+	backEnd.frameCount = tr.frameCount;
+
+#ifdef USE_NATIVE_X11
+	if ( R_HaveRenderThread() && runPerformanceCounters ) {
+		glState.finishCalled = qfalse;
+		if ( r_skipBackEnd->integer || R_DrawInBackground( cmdList->u.cmds ) ) {
+			return;
+		}
+	}
+#endif
 
 	// actually start the commands going
 	if ( !r_skipBackEnd->integer ) {
@@ -293,6 +319,9 @@ void RE_BeginFrame( stereoFrame_t stereoFrame ) {
 	if ( !tr.registered ) {
 		return;
 	}
+#ifdef USE_NATIVE_X11
+	if ( !R_HaveRenderThread() )
+#endif
 	glState.finishCalled = qfalse;
 
 	tr.frameCount++;
@@ -386,6 +415,7 @@ void RE_BeginFrame( stereoFrame_t stereoFrame ) {
 			if(r_anaglyphMode->modified)
 			{
 				// clear both, front and backbuffer.
+				R_TakeContext();
 				qglColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 				qglClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 				
@@ -438,6 +468,7 @@ void RE_BeginFrame( stereoFrame_t stereoFrame ) {
 
 			if(r_anaglyphMode->modified)
 			{
+				R_TakeContext();
 				qglColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 				r_anaglyphMode->modified = qfalse;
 			}
@@ -480,6 +511,14 @@ void RE_EndFrame( int *frontEndMsec, int *backEndMsec ) {
 		*frontEndMsec = tr.frontEndMsec;
 	}
 	tr.frontEndMsec = 0;
+#ifdef USE_NATIVE_X11
+	if ( R_HaveRenderThread() ) {
+		if ( backEndMsec ) {
+			*backEndMsec = lastBackEndMsec;
+		}
+		return;
+	}
+#endif
 	if ( backEndMsec ) {
 		*backEndMsec = backEnd.pc.msec;
 	}
@@ -506,6 +545,7 @@ void RE_TakeVideoFrame( int width, int height,
 	}
 
 	cmd->commandId = RC_VIDEOFRAME;
+	R_DrawOnMainThread( qfalse );
 
 	cmd->width = width;
 	cmd->height = height;

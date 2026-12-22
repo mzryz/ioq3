@@ -1797,6 +1797,8 @@ void RE_LoadWorldMap( const char *name ) {
 	} buffer;
 	byte		*startMarker;
 
+	R_WaitForRenderThread();
+
 	if ( tr.worldMapLoaded ) {
 		ri.Error( ERR_DROP, "ERROR: attempted to redundantly load world map" );
 	}
@@ -1861,6 +1863,10 @@ void RE_LoadWorldMap( const char *name ) {
 
 	// only set tr.world now that we know the entire level has loaded properly
 	tr.world = &s_worldData;
+
+#ifdef USE_NATIVE_X11
+	R_BuildWorldLists( tr.world );
+#endif
 
     ri.FS_FreeFile( buffer.v );
 }

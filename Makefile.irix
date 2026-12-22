@@ -89,7 +89,7 @@ CLIENT := \
     snd_altivec.c snd_adpcm.c snd_dma.c snd_mem.c snd_mix.c snd_wavelet.c \
     snd_main.c snd_codec.c snd_codec_wav.c snd_codec_ogg.c \
     snd_openal.c) \
-  $(addprefix code/irix/, x11_glimp.c x11_input.c irix_snd.c profile.c) \
+  $(addprefix code/irix/, x11_glimp.c x11_input.c irix_snd.c profile.c worker.c) \
   $(wildcard code/renderergl1/*.c) \
   $(filter-out code/renderercommon/tr_subs.c, $(wildcard code/renderercommon/*.c)) \
   $(wildcard $(JPEG)/j*.c) \
@@ -168,7 +168,7 @@ server: $(B)/ioq3ded
 
 $(B)/ioquake3: $(CLIENT_OBJS)
 	@echo "LD $@"
-	$(Q)$(CC) $(LDFLAGS) -o $@ $(CLIENT_OBJS) -lGL $(XLIBS) $(PLATLIBS) -lm
+	$(Q)$(CC) $(LDFLAGS) -o $@ $(CLIENT_OBJS) -lGL $(XLIBS) $(PLATLIBS) -lpthread -lm
 
 $(B)/ioq3ded: $(SERVER_OBJS)
 	@echo "LD $@"

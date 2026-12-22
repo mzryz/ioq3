@@ -526,7 +526,6 @@ unsigned long sys_timeBase = 0;
      0x7fffffff ms - ~24 days
    although timeval:tv_usec is an int, I'm not sure wether it is actually used as an unsigned int
      (which would affect the wrap period) */
-int curtime;
 int Sys_Milliseconds (void)
 {
 	struct timeval tp;
@@ -539,9 +538,8 @@ int Sys_Milliseconds (void)
 		return tp.tv_usec/1000;
 	}
 
-	curtime = (tp.tv_sec - sys_timeBase)*1000 + tp.tv_usec/1000;
-
-	return curtime;
+	// not kept in a global, as the render thread asks for the time too
+	return (tp.tv_sec - sys_timeBase)*1000 + tp.tv_usec/1000;
 }
 
 /*

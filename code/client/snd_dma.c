@@ -407,6 +407,9 @@ void S_Base_BeginRegistration( void ) {
 }
 
 void S_memoryLoad(sfx_t	*sfx) {
+#ifdef USE_NATIVE_X11
+	S_FinishMixing();
+#endif
 	// load the sound file
 	if ( !S_LoadSound ( sfx ) ) {
 //		Com_Printf( S_COLOR_YELLOW "WARNING: couldn't load sound: %s\n", sfx->soundName );
@@ -693,6 +696,10 @@ void S_Base_ClearSoundBuffer( void ) {
 		
 	if (!s_soundStarted)
 		return;
+
+#ifdef USE_NATIVE_X11
+	S_FinishMixing();
+#endif
 
 	// stop looping sounds
 	Com_Memset(loopSounds, 0, MAX_GENTITIES*sizeof(loopSound_t));
@@ -995,6 +1002,10 @@ void S_Base_RawSamples( int stream, int samples, int rate, int width, int numCha
 		return;
 	}
 
+#ifdef USE_NATIVE_X11
+	S_FinishMixing();
+#endif
+
 	rawsamples = s_rawsamples[stream];
 
 	if ( s_muted->integer ) {
@@ -1217,6 +1228,10 @@ void S_Base_Update( void ) {
 		return;
 	}
 
+#ifdef USE_NATIVE_X11
+	S_FinishMixing();
+#endif
+
 	//
 	// debugging output
 	//
@@ -1353,7 +1368,11 @@ void S_Update_(void) {
 
 	SNDDMA_BeginPainting ();
 
+#ifdef USE_NATIVE_X11
+	S_MixInBackground( endtime );
+#else
 	S_PaintChannels (endtime);
+#endif
 
 	SNDDMA_Submit ();
 
@@ -1520,6 +1539,10 @@ void S_FreeOldestSound( void ) {
 	sfx_t	*sfx;
 	sndBuffer	*buffer, *nbuffer;
 
+#ifdef USE_NATIVE_X11
+	S_FinishMixing();
+#endif
+
 	oldest = Com_Milliseconds();
 	used = 0;
 
@@ -1554,6 +1577,9 @@ void S_Base_Shutdown( void ) {
 		return;
 	}
 
+#ifdef USE_NATIVE_X11
+	S_StopMixer();
+#endif
 	SNDDMA_Shutdown();
 	SND_shutdown();
 
@@ -1593,6 +1619,9 @@ qboolean S_Base_Init( soundInterface_t *si ) {
 		s_paintedtime = 0;
 
 		S_Base_StopAllSounds( );
+#ifdef USE_NATIVE_X11
+		S_StartMixer();
+#endif
 	} else {
 		return qfalse;
 	}
