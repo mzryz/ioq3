@@ -1055,7 +1055,7 @@ extern	cvar_t	*r_finish;
 extern cvar_t	*r_skyDebug;		// write the geometry of this many skies to stderr
 extern cvar_t	*r_smp;			// draw on another processor
 extern cvar_t	*r_worldLists;	// keep the fixed parts of the map in display lists
-extern cvar_t	*r_bakeLight;	// multiply the light into the walls' textures: 1 = 16 bit, 2 = 32 bit
+extern cvar_t	*r_bakeLight;	// multiply the light into the walls' textures: 1 = 16 bit, 2 = 32 bit, -1 = if the graphics card suits it
 extern cvar_t	*r_bakeMegs;	// texture memory to use for that
 extern cvar_t	*r_bakePage;	// size of those textures: 512 or 1024
 extern cvar_t	*r_bakeDetail;	// how much of the walls' detail to keep at least, 1 = all

@@ -20,8 +20,8 @@ please report problems here and not to them.
 - **Draws on a second processor** while the first prepares the next frame.
 - **Fills the screen** at 640x480, 800x600 and 1024x768 by switching the video output, then puts
   your desktop back when you quit, or if the game crashes.
-- **Can draw walls once instead of twice**, which is about a quarter faster at 1024x768. It's
-  [off until you turn it on](#pre-lit-walls).
+- **Can draw walls once instead of twice**, which is about a quarter faster at 1024x768. This is
+  [on by default](#pre-lit-walls) for VPro cards with 128 MB: V8 and V12.
 - **Runs the game code natively** instead of as interpreted bytecode, which is much faster.
 - **Draws skies correctly on VPro**, working around a hardware bug that leaves stray triangles
   across them.
@@ -42,7 +42,7 @@ The timedemo `four` at 640x480 on that machine, not waiting for the monitor:
 | + sound on the second processor | 71 |
 | Drawing on the second processor instead | **82 to 85** |
 
-With [pre-lit walls](#pre-lit-walls), which are off by default, and the lighter graphics settings:
+With and without [pre-lit walls](#pre-lit-walls), and with the lighter graphics settings:
 
 | Resolution | Walls drawn twice | Pre-lit walls |
 |---|---|---|
@@ -145,16 +145,24 @@ waiting for the monitor.
 
 VPro can't draw two textures at once, so walls are normally drawn twice: first one texture, then the
 other, for the wall and the light on it. With this on, the game combines the two when a map loads, and
-then draws those walls once. On an Octane with V12 graphics, turn it on with:
+then draws those walls once.
 
-    ./play +set r_bakeLight 1
+**It turns itself on for VPro cards with 128 MB**, which are V8 and V12. Only V12 has been tested. V6 and
+V10 have 32 MB, most of which isn't for textures, so it stays off there. To see what you have, look for
+`GL_RENDERER` in `play.log`: the last part of `VPRO/B/128` is the memory.
 
-The game remembers it. To turn it off again, use `+set r_bakeLight 0`. In the game's console, follow a
-change with `/vid_restart`.
+To choose for yourself, use one of these. The game remembers it:
+
+    ./play +set r_bakeLight 0      # never
+    ./play +set r_bakeLight 1      # always
+    ./play +set r_bakeLight -1     # let the game decide
+
+In the game's console, follow a change with `/vid_restart`. If you ran an earlier version, it may have
+saved `0`, so use `-1` once to get the new behaviour.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `r_bakeLight` | 0 | 1 turns it on, with 16-bit textures. 2 uses 32-bit, which takes twice the memory and isn't recommended |
+| `r_bakeLight` | -1 | -1 decides by the graphics card, 0 is off, 1 is on, with 16-bit textures. 2 uses 32-bit, which takes twice the memory and isn't recommended |
 | `r_bakeMegs` | 48 | The most graphics memory to use for it, in megabytes |
 | `r_bakeDetail` | 0.6 | The least detail a wall may keep, from 0.25 to 1. Higher is sharper, but fewer walls may fit |
 | `r_bakePage` | 512 | The size of the textures that hold the walls: 512 or 1024 |
@@ -164,8 +172,8 @@ change with `/vid_restart`.
 - **Maps take longer to load**: 3 to 6 seconds longer on the test machine, using both processors.
 - **More memory isn't better.** 48 MB suits a V12 with 128 MB. Without less detailed walls, anything
   above that made the game hitch, and an early version that used 72 MB ran at 10 frames per second.
-- **Cards with less memory haven't been tested.** Start with a much lower `r_bakeMegs`, such as 8, and
-  leave this off if the game stutters.
+- **Other cards haven't been tested.** If you turn it on for one, start with a much lower `r_bakeMegs`,
+  and turn it off again if the game stutters.
 - **Walls with extra effects are still drawn twice or more**, so maps with many of them, such as
   q3tourney4, gain less.
 
@@ -269,7 +277,7 @@ desktop session.
   but other graphics boards may differ.
 
 The tags `irix-working-60fps`, `irix-working-80fps`, `irix-working-fullscreen`,
-`irix-working-prelit`, `irix-working-fastload` and `irix-working-smooth` mark the main steps along the way.
+`irix-working-prelit`, `irix-working-fastload`, `irix-working-smooth` and `irix-working-auto` mark the main steps along the way.
 
 ## Thanks
 

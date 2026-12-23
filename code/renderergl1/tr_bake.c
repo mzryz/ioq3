@@ -1214,6 +1214,20 @@ static int R_MakePages( area_t *areas, int numAreas, int numPages, qboolean deep
 
 /*
 ================
+R_CardSuitsBaking
+
+VPro calls itself VPRO/<revision>/<megabytes>.  V8 and V12 have 128, V6 and V10 only
+have 32, which isn't nearly enough.
+================
+*/
+static qboolean R_CardSuitsBaking( void ) {
+	const char	*name = glConfig.renderer_string, *megs = strrchr( name, '/' );
+
+	return !Q_stricmpn( name, "VPRO/", 5 ) && megs && atoi( megs + 1 ) >= 128;
+}
+
+/*
+================
 R_BakeLight
 ================
 */
@@ -1231,7 +1245,7 @@ void R_BakeLight( world_t *world ) {
 	R_ReportBakedPages();
 	leastDetail = Com_Clamp( 0.25f, 1, r_bakeDetail->value );
 	pageSize = r_bakePage->integer > 512 ? 1024 : 512;
-	if ( !r_bakeLight->integer || r_vertexLight->integer || r_fullbright->integer || r_lightmap->integer ||
+	if ( !r_bakeLight->integer || ( r_bakeLight->integer < 0 && !R_CardSuitsBaking() ) || r_vertexLight->integer || r_fullbright->integer || r_lightmap->integer ||
 		r_singleShader->integer || !tr.lightmaps || glConfig.maxTextureSize < pageSize ) {
 		return;
 	}

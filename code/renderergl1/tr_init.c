@@ -1103,7 +1103,7 @@ void R_Register( void )
 	r_skyDebug = ri.Cvar_Get( "r_skyDebug", "0", 0 );
 	r_smp = ri.Cvar_Get( "r_smp", "0", CVAR_ARCHIVE | CVAR_LATCH );
 	r_worldLists = ri.Cvar_Get( "r_worldLists", "0", CVAR_LATCH );
-	r_bakeLight = ri.Cvar_Get( "r_bakeLight", "0", CVAR_ARCHIVE | CVAR_LATCH );
+	r_bakeLight = ri.Cvar_Get( "r_bakeLight", "-1", CVAR_ARCHIVE | CVAR_LATCH );
 	r_bakeMegs = ri.Cvar_Get( "r_bakeMegs", "48", CVAR_ARCHIVE | CVAR_LATCH );
 	r_bakePage = ri.Cvar_Get( "r_bakePage", "512", CVAR_ARCHIVE | CVAR_LATCH );
 	r_bakeDetail = ri.Cvar_Get( "r_bakeDetail", "0.6", CVAR_ARCHIVE | CVAR_LATCH );
