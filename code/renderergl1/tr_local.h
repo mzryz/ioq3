@@ -1069,6 +1069,7 @@ extern cvar_t	*r_smoothEdges;	// hide jagged edges under smooth lines: 1 = where
 extern cvar_t	*r_smoothEdgeWidth;	// 0 = not now, for comparing
 extern cvar_t	*r_smoothCurves;	// do that for curves too
 extern cvar_t	*r_smoothModels;	// and for players, weapons and items
+extern cvar_t	*r_smoothMovers;	// and for doors and other parts of the map that move
 extern cvar_t	*r_smoothEdgeBlur;	// use smaller textures for them, or they get specks
 extern cvar_t	*r_bakeMegs;	// texture memory to use for that
 extern cvar_t	*r_bakePage;	// size of those textures: 512 or 1024

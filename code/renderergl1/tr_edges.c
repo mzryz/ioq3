@@ -51,6 +51,9 @@ typedef struct {
 
 struct surfaceEdges_s {
 	image_t		*image;
+	qboolean	oneSided;			// and flat, so it only shows from in front of this
+	vec3_t		normal;
+	float		dist;
 	int			numVerts;
 	edgeVert_t	verts[1];			// variable sized, two for each edge
 };
@@ -103,6 +106,8 @@ typedef struct {
 	const int	*indexes;
 	surfaceEdges_t **edges;
 } edgeMesh_t;
+
+static int			*surfOwners;	// which door or other moving part they belong to, 0 is the world
 
 static edgeVert_t	edgeVerts[MAX_EDGE_VERTS];
 static edgeRun_t	edgeRuns[MAX_EDGE_RUNS];
@@ -219,31 +224,149 @@ static void R_AddEdge( edge_t *edge, int *hashes, edge_t *edges, const edgeMesh_
 
 /*
 ================
+R_EdgeSide
+
+Which way a triangle goes from the edge that it shares with others
+================
+*/
+static void R_EdgeSide( const edge_t *edge, vec3_t side ) {
+	vec3_t	along;
+	int		i;
+
+	for ( i = 0 ; i < 3 ; i++ ) {
+		along[i] = edge->key[i + 3] - edge->key[i];
+	}
+	VectorNormalize( along );
+	VectorSubtract( edge->apex, edge->start, side );
+	VectorMA( side, -DotProduct( side, along ), along, side );
+}
+
+/*
+================
 R_EdgeShows
 
 Whether there is anything to smooth: not if another surface goes on in the same
-direction, and usually not in an inside corner.
+direction, and usually not in an inside corner.  Doors and such are often made of blocks
+with hidden sides between them, and those can be black.
 ================
 */
 static qboolean R_EdgeShows( const edge_t *edge, const edge_t *edges, int first ) {
-	int i;
+	vec3_t	side;
+	int		i, j;
 
+	R_EdgeSide( edge, side );
 	for ( i = first ; i >= 0 ; i = edges[i].next ) {
 		const edge_t	*other = &edges[i];
-		vec3_t			d;
+		vec3_t			otherSide;
+		float			facing;
 
-		if ( other == edge || memcmp( other->key, edge->key, sizeof( edge->key ) ) ) {
+		if ( other == edge || memcmp( other->key, edge->key, sizeof( edge->key ) )
+			|| surfOwners[other->surf] != surfOwners[edge->surf] ) {
 			continue;
 		}
-		if ( DotProduct( other->normal, edge->normal ) > 0.999f ) {
+		facing = DotProduct( other->normal, edge->normal );
+		R_EdgeSide( other, otherSide );
+		if ( facing > 0.999f || ( facing < -0.999f && DotProduct( side, otherSide ) > 0 ) ) {
+			return qfalse;		// it goes on, or they are back to back
+		}
+		if ( r_smoothEdges->integer < 2 && DotProduct( otherSide, edge->normal ) > 0.1f ) {
 			return qfalse;
 		}
-		VectorSubtract( other->apex, edge->start, d );
-		if ( r_smoothEdges->integer < 2 && DotProduct( d, edge->normal ) > 0.1f ) {
-			return qfalse;
+
+		// behind a flat surface that goes on across the edge?
+		if ( DotProduct( side, other->normal ) > -0.1f ) {
+			continue;
+		}
+		for ( j = edges[i].next ; j >= 0 ; j = edges[j].next ) {
+			const edge_t	*third = &edges[j];
+			vec3_t			thirdSide;
+
+			if ( third == edge || memcmp( third->key, edge->key, sizeof( edge->key ) )
+				|| surfOwners[third->surf] != surfOwners[edge->surf]
+				|| DotProduct( third->normal, other->normal ) < 0.999f ) {
+				continue;
+			}
+			R_EdgeSide( third, thirdSide );
+			if ( DotProduct( otherSide, thirdSide ) < 0 ) {
+				return qfalse;
+			}
 		}
 	}
 	return qtrue;
+}
+
+/*
+================
+R_InTriangle
+
+For a point in the triangle's plane
+================
+*/
+static qboolean R_InTriangle( const vec3_t point, const edge_t *tri ) {
+	int i, sign = 0;
+
+	for ( i = 0 ; i < 3 ; i++ ) {
+		vec3_t	along, to, cross;
+		float	d;
+
+		VectorSubtract( tri[( i + 1 ) % 3].start, tri[i].start, along );
+		VectorSubtract( point, tri[i].start, to );
+		CrossProduct( along, to, cross );
+		d = DotProduct( cross, tri->normal );
+		if ( d * sign < 0 ) {
+			return qfalse;
+		}
+		sign = d < 0 ? -1 : 1;
+	}
+	return qtrue;
+}
+
+/*
+================
+R_EdgeHidden
+
+Whether an edge belongs to a side that is inside of something solid: then there are two
+other surfaces that go different ways from it, and it's behind both.  The blocks that
+doors and such are made of can have different sizes, so their edges aren't always in the
+same place.
+================
+*/
+static qboolean R_EdgeHidden( const edge_t *edge, const edge_t *edges, int first, int last ) {
+	vec3_t		along, middle, side, way;
+	qboolean	found = qfalse;
+	int			i, j;
+
+	for ( i = 0 ; i < 3 ; i++ ) {
+		middle[i] = ( edge->key[i] + edge->key[i + 3] ) * 0.5f / EDGE_GRID;
+		along[i] = edge->key[i + 3] - edge->key[i];
+	}
+	VectorNormalize( along );
+	R_EdgeSide( edge, side );
+
+	// each triangle has three edges in a row
+	for ( i = first ; i < last ; i += 3 ) {
+		const edge_t	*tri = &edges[i];
+		vec3_t			to, across, point;
+
+		VectorSubtract( middle, tri->start, to );
+		if ( fabs( DotProduct( to, tri->normal ) ) > 0.2f || fabs( DotProduct( along, tri->normal ) ) > 0.01f
+			|| DotProduct( side, tri->normal ) > -0.1f ) {
+			continue;
+		}
+		CrossProduct( along, tri->normal, across );
+		for ( j = 0 ; j < 2 ; j++ ) {
+			VectorMA( middle, 0.5f, across, point );
+			if ( R_InTriangle( point, tri ) ) {
+				if ( found && DotProduct( across, way ) < 0.9f ) {
+					return qtrue;
+				}
+				VectorCopy( across, way );
+				found = qtrue;
+			}
+			VectorNegate( across, across );
+		}
+	}
+	return qfalse;
 }
 
 /*
@@ -317,9 +440,11 @@ R_BuildCurveEdges
 */
 static void R_BuildCurveEdges( msurface_t *surfs, int numSurfs ) {
 	srfGridMesh_t	**grids;
+	int				*owners;
 	int				i, j, k, l, numGrids = 0, joins = 0, start = ri.Milliseconds();
 
 	grids = ri.Hunk_AllocateTempMemory( ( numSurfs + 1 ) * sizeof( *grids ) );
+	owners = ri.Hunk_AllocateTempMemory( ( numSurfs + 1 ) * sizeof( *owners ) );
 	for ( i = 0 ; i < numSurfs ; i++ ) {
 		srfGridMesh_t *grid = (srfGridMesh_t *)surfs[i].data;
 
@@ -329,11 +454,15 @@ static void R_BuildCurveEdges( msurface_t *surfs, int numSurfs ) {
 		grid->edges = ri.Hunk_Alloc( sizeof( *grid->edges ), h_low );
 		grid->edges->image = surfs[i].shader->stages[0]->bundle[0].image[0];
 		grid->edges->twoSided = surfs[i].shader->cullType == CT_TWO_SIDED;
+		owners[numGrids] = surfOwners[i];
 		grids[numGrids++] = grid;
 	}
 
 	for ( i = 0 ; i < numGrids ; i++ ) {
 		for ( j = i ; j < numGrids ; j++ ) {
+			if ( owners[i] != owners[j] ) {
+				continue;
+			}
 			// most of them are nowhere near
 			for ( k = 0 ; k < 3 ; k++ ) {
 				if ( grids[i]->meshBounds[0][k] > grids[j]->meshBounds[1][k] + 1
@@ -355,6 +484,7 @@ static void R_BuildCurveEdges( msurface_t *surfs, int numSurfs ) {
 			}
 		}
 	}
+	ri.Hunk_FreeTempMemory( owners );
 	ri.Hunk_FreeTempMemory( grids );
 
 	if ( numGrids ) {
@@ -369,9 +499,10 @@ R_BuildEdges
 ================
 */
 void R_BuildEdges( world_t *world ) {
-	msurface_t	*surfs = world->bmodels[0].firstSurface;	// doors and the like move
-	int			numSurfs = world->bmodels[0].numSurfaces;
+	msurface_t	*surfs = world->surfaces;
+	int			numSurfs = world->numsurfaces;
 	int			i, j, k, count = 0, next = 0, shown = 0, walls = 0, start = ri.Milliseconds();
+	int			partFirst = 0, partLast = 0;
 	int			*hashes, *heads;
 	edge_t		*edges;
 	edgeMesh_t	mesh;
@@ -380,6 +511,19 @@ void R_BuildEdges( world_t *world ) {
 	statViews = statEdges = statCurves = statModels = statDropped = 0;
 	if ( !r_smoothEdges->integer ) {
 		return;
+	}
+
+	// doors and the like move, so they don't continue the walls next to them
+	surfOwners = ri.Hunk_AllocateTempMemory( ( numSurfs + 1 ) * sizeof( *surfOwners ) );
+	Com_Memset( surfOwners, 0, numSurfs * sizeof( *surfOwners ) );
+	for ( i = 0 ; i < tr.numModels ; i++ ) {
+		const bmodel_t *part = tr.models[i]->type == MOD_BRUSH ? tr.models[i]->bmodel : NULL;
+
+		if ( part && part != world->bmodels ) {
+			for ( j = 0 ; j < part->numSurfaces ; j++ ) {
+				surfOwners[part->firstSurface - surfs + j] = i;
+			}
+		}
 	}
 	R_BuildCurveEdges( surfs, numSurfs );
 
@@ -391,6 +535,8 @@ void R_BuildEdges( world_t *world ) {
 	}
 	if ( !walls ) {
 		ri.Printf( PRINT_ALL, "Smooth edges: none, they need pre-lit walls (r_bakeLight 1)\n" );
+		ri.Hunk_FreeTempMemory( surfOwners );
+		surfOwners = NULL;
 		return;
 	}
 
@@ -427,8 +573,14 @@ void R_BuildEdges( world_t *world ) {
 		int				surf = edges[i].surf, used = 0;
 		surfaceEdges_t	*out;
 
+		if ( surfOwners[surf] && i >= partLast ) {
+			partFirst = i;
+			for ( partLast = i ; partLast < next && surfOwners[edges[partLast].surf] == surfOwners[surf] ; partLast++ ) {
+			}
+		}
 		for ( j = i ; j < next && edges[j].surf == surf ; j++ ) {
-			if ( R_WantsSmoothEdges( surfs[surf].shader ) && R_EdgeShows( &edges[j], edges, heads[j] ) ) {
+			if ( R_WantsSmoothEdges( surfs[surf].shader ) && R_EdgeShows( &edges[j], edges, heads[j] )
+				&& !( surfOwners[surf] && R_EdgeHidden( &edges[j], edges, partFirst, partLast ) ) ) {
 				used++;
 			} else {
 				edges[j].a = -1;
@@ -441,6 +593,9 @@ void R_BuildEdges( world_t *world ) {
 		R_GetEdgeMesh( &surfs[surf], &mesh );
 		out = ri.Hunk_Alloc( sizeof( *out ) + ( used * 2 - 1 ) * sizeof( out->verts[0] ), h_low );
 		out->image = surfs[surf].shader->stages[0]->bundle[0].image[0];
+		out->oneSided = !mesh.normal && surfs[surf].shader->cullType == CT_FRONT_SIDED;
+		VectorCopy( mesh.flat, out->normal );
+		out->dist = DotProduct( edges[i].start, out->normal );
 		out->numVerts = 0;
 		for ( k = i ; k < j ; k++ ) {
 			int end;
@@ -462,6 +617,8 @@ void R_BuildEdges( world_t *world ) {
 	ri.Hunk_FreeTempMemory( heads );
 	ri.Hunk_FreeTempMemory( hashes );
 	ri.Hunk_FreeTempMemory( edges );
+	ri.Hunk_FreeTempMemory( surfOwners );
+	surfOwners = NULL;
 
 	ri.Printf( PRINT_ALL, "Smooth edges: %d of %d on %d walls, found in %d ms\n",
 		shown, next, walls, ri.Milliseconds() - start );
@@ -480,6 +637,43 @@ void R_FreeEdges( void ) {
 	}
 	numEdgeVerts = numEdgeRuns = 0;
 	statViews = statEdges = statCurves = statModels = statDropped = 0;
+}
+
+/*
+================
+RB_PlaceEdgeVert
+
+From where something is in a model, or a part of the map that moves, to where that is in
+the world
+================
+*/
+static void RB_PlaceEdgeVert( const float *in, float *out ) {
+	const orientationr_t	*or = &backEnd.or;
+	int						i;
+
+	for ( i = 0 ; i < 3 ; i++ ) {
+		out[i] = or->origin[i] + in[0] * or->axis[0][i] + in[1] * or->axis[1][i] + in[2] * or->axis[2][i];
+	}
+}
+
+/*
+================
+RB_FindEdgeEye
+
+The viewer from the model's point of view, which may be larger than normal
+================
+*/
+static void RB_FindEdgeEye( vec3_t eye ) {
+	const orientationr_t	*or = &backEnd.or;
+	vec3_t					delta;
+	int						i;
+
+	VectorSubtract( backEnd.viewParms.or.origin, or->origin, delta );
+	for ( i = 0 ; i < 3 ; i++ ) {
+		float size = DotProduct( or->axis[i], or->axis[i] );
+
+		eye[i] = size > 0 ? DotProduct( delta, or->axis[i] ) / size : 0;
+	}
 }
 
 /*
@@ -510,10 +704,12 @@ Called for each surface that is drawn, remembers its edges for later
 ================
 */
 void RB_AddEdges( const surfaceEdges_t *edges, int dlightBits ) {
-	edgeRun_t *run;
+	qboolean	moves = backEnd.currentEntity != &tr.worldEntity;
+	edgeRun_t	*run;
+	int			i;
 
 	// lines wouldn't have the light or the fog on them
-	if ( dlightBits || tess.fogNum || backEnd.currentEntity != &tr.worldEntity ) {
+	if ( dlightBits || tess.fogNum || ( moves && !r_smoothMovers->integer ) ) {
 		return;
 	}
 	if ( numEdgeVerts + edges->numVerts > MAX_EDGE_VERTS || numEdgeRuns == MAX_EDGE_RUNS ) {
@@ -521,8 +717,21 @@ void RB_AddEdges( const surfaceEdges_t *edges, int dlightBits ) {
 		return;
 	}
 
+	// surfaces that are just turned away get here as well, OpenGL is to leave them out
+	if ( edges->oneSided ) {
+		vec3_t viewer;
+
+		RB_FindEdgeEye( viewer );
+		if ( DotProduct( viewer, edges->normal ) <= edges->dist ) {
+			return;
+		}
+	}
+
 	run = RB_EdgeRun( edges->image, qfalse );
 	Com_Memcpy( &edgeVerts[numEdgeVerts], edges->verts, edges->numVerts * sizeof( edgeVerts[0] ) );
+	for ( i = 0 ; moves && i < edges->numVerts ; i++ ) {
+		RB_PlaceEdgeVert( edges->verts[i].xyz, edgeVerts[numEdgeVerts + i].xyz );
+	}
 	numEdgeVerts += edges->numVerts;
 	run->count += edges->numVerts;
 }
@@ -541,7 +750,11 @@ static void RB_AddCurveLine( edgeRun_t *run, const drawVert_t *a, const drawVert
 		return;
 	}
 	for ( i = 0 ; i < 2 ; i++, out++, a = b ) {
-		VectorCopy( a->xyz, out->xyz );
+		if ( backEnd.currentEntity != &tr.worldEntity ) {
+			RB_PlaceEdgeVert( a->xyz, out->xyz );
+		} else {
+			VectorCopy( a->xyz, out->xyz );
+		}
 		out->st[0] = a->st[0];
 		out->st[1] = a->st[1];
 		Com_Memcpy( out->color, a->color, sizeof( out->color ) );
@@ -560,7 +773,8 @@ RB_CurveFacing
 is no triangle.  *steep is set if it is seen from the side, or nearly.
 ================
 */
-static int RB_CurveFacing( const drawVert_t *a, const drawVert_t *b, const drawVert_t *c, qboolean *steep ) {
+static int RB_CurveFacing( const vec3_t viewer, const drawVert_t *a, const drawVert_t *b, const drawVert_t *c,
+		qboolean *steep ) {
 	vec3_t	u, v, normal, eye;
 	float	d, size;
 
@@ -571,7 +785,7 @@ static int RB_CurveFacing( const drawVert_t *a, const drawVert_t *b, const drawV
 	if ( size < 0.001f ) {
 		return 0;
 	}
-	VectorSubtract( backEnd.viewParms.or.origin, a->xyz, eye );
+	VectorSubtract( viewer, a->xyz, eye );
 	d = DotProduct( normal, eye );
 	*steep = d * d < 0.16f * size * DotProduct( eye, eye );
 	return d > 0 ? 1 : -1;
@@ -591,9 +805,11 @@ void RB_AddCurveEdges( const srfGridMesh_t *grid, const int *columns, int numCol
 	const curveEdges_t	*edges = grid->edges;
 	int					above[MAX_GRID_SIZE];
 	edgeRun_t			*run;
+	vec3_t				viewer;
 	int					i, j;
 
-	if ( !r_smoothCurves->integer || dlightBits || tess.fogNum || backEnd.currentEntity != &tr.worldEntity ) {
+	if ( !r_smoothCurves->integer || dlightBits || tess.fogNum
+		|| ( backEnd.currentEntity != &tr.worldEntity && !r_smoothMovers->integer ) ) {
 		return;
 	}
 	if ( numEdgeRuns == MAX_EDGE_RUNS ) {
@@ -601,6 +817,7 @@ void RB_AddCurveEdges( const srfGridMesh_t *grid, const int *columns, int numCol
 		return;
 	}
 	run = RB_EdgeRun( edges->image, qfalse );
+	RB_FindEdgeEye( viewer );
 
 #define SHOWS( facing )		( ( facing ) > 0 || ( edges->twoSided && ( facing ) ) )
 #define TURNS( one, other )	( ( one ) * ( other ) < 0 )
@@ -614,8 +831,8 @@ void RB_AddCurveEdges( const srfGridMesh_t *grid, const int *columns, int numCol
 			const drawVert_t	*a = top + columns[j], *b = top + columns[j + 1];
 			const drawVert_t	*c = bottom + columns[j], *d = bottom + columns[j + 1];
 			qboolean			steep[2] = { qfalse, qfalse };
-			int					first = RB_CurveFacing( a, c, b, &steep[0] );
-			int					second = RB_CurveFacing( b, c, d, &steep[1] );
+			int					first = RB_CurveFacing( viewer, a, c, b, &steep[0] );
+			int					second = RB_CurveFacing( viewer, b, c, d, &steep[1] );
 
 			if ( TURNS( first, second ) ) {
 				RB_AddCurveLine( run, c, b );
@@ -816,10 +1033,9 @@ The lines are moved to where they are in the world, as they get drawn later.
 */
 void RB_AddModelEdges( void ) {
 	static signed char		facing[SHADER_MAX_INDEXES / 3];
-	const orientationr_t	*or = &backEnd.or;
 	const shaderStage_t		*stage;
 	edgeRun_t				*run;
-	vec3_t					delta, eye;
+	vec3_t					eye;
 	qboolean				twoSided;
 	int						i, j, k, count = numNoted;
 
@@ -837,13 +1053,7 @@ void RB_AddModelEdges( void ) {
 	run = RB_EdgeRun( stage->bundle[0].image[0], ( backEnd.currentEntity->e.renderfx & RF_DEPTHHACK ) != 0 );
 	twoSided = tess.shader->cullType == CT_TWO_SIDED;
 
-	// the viewer from the model's point of view, which may be larger than normal
-	VectorSubtract( backEnd.viewParms.or.origin, or->origin, delta );
-	for ( i = 0 ; i < 3 ; i++ ) {
-		float size = DotProduct( or->axis[i], or->axis[i] );
-
-		eye[i] = size > 0 ? DotProduct( delta, or->axis[i] ) / size : 0;
-	}
+	RB_FindEdgeEye( eye );
 
 	for ( i = 0 ; i < count ; i++ ) {
 		const md3Surface_t	*surface = noted[i].surface;
@@ -878,12 +1088,9 @@ void RB_AddModelEdges( void ) {
 			}
 			out = &edgeVerts[numEdgeVerts];
 			for ( k = 0 ; k < 2 ; k++, out++ ) {
-				int			vert = first + edge->verts[side][k];
-				const float	*xyz = tess.xyz[vert];
+				int vert = first + edge->verts[side][k];
 
-				out->xyz[0] = or->origin[0] + xyz[0] * or->axis[0][0] + xyz[1] * or->axis[1][0] + xyz[2] * or->axis[2][0];
-				out->xyz[1] = or->origin[1] + xyz[0] * or->axis[0][1] + xyz[1] * or->axis[1][1] + xyz[2] * or->axis[2][1];
-				out->xyz[2] = or->origin[2] + xyz[0] * or->axis[0][2] + xyz[1] * or->axis[1][2] + xyz[2] * or->axis[2][2];
+				RB_PlaceEdgeVert( tess.xyz[vert], out->xyz );
 				out->st[0] = tess.texCoords[vert][0][0];
 				out->st[1] = tess.texCoords[vert][0][1];
 				Com_Memcpy( out->color, &tess.svars.colors[vert], sizeof( out->color ) );

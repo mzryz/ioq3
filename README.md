@@ -181,8 +181,8 @@ saved `0`, so use `-1` once to get the new behaviour.
 
 ## Smooth edges
 
-This hides jagged edges by drawing a thin smooth line along them: on walls, arches, pillars, players,
-weapons and items. It's **off by default**. Walls, arches and pillars also need pre-lit walls to be on:
+This hides jagged edges by drawing a thin smooth line along them: on walls, arches, pillars, doors,
+players, weapons and items. It's **off by default**. All but the last three also need pre-lit walls to be on:
 
     ./play +set r_smoothEdges 1
 
@@ -194,17 +194,18 @@ Or in the game's console, type `/r_smoothEdges 1` and then `/vid_restart`. The g
 | 1 | Edges that stick out or end in the open, where it shows most |
 | 2 | Inside corners too, such as where a wall meets the floor |
 
-The numbers are about walls. Everything else is smoothed with both.
+The numbers are about walls and doors. Everything else is smoothed with both.
 
-On the test machine's V12, setting 2 costs roughly 10% of the speed:
+On the test machine's V12, setting 2 costs 11 to 14% of the speed:
 
 | | Off | 2 |
 |---|---|---|
-| 640x480 | 102 to 107 fps | 91 to 94 fps |
+| 640x480 | 102 to 110 fps | 90 to 94 fps |
 | 800x600 | 94 fps | 83 fps |
 
-Doors and see-through textures stay jagged. So do walls and curves with extra effects, any that a moving
-light shines on, and the few player skins that darken one texture with another.
+See-through textures stay jagged. So does anything with extra effects, such as the shiny metal doors in
+q3dm12, any wall that a moving light shines on, and the few player skins that darken one texture with
+another.
 
 Smoothing the whole picture was tried as well. Drawing it at twice the height and shrinking it halved the
 speed at 640x480, because the V12 is slow at copying the picture. Its accumulation buffer was slower still.
@@ -307,7 +308,7 @@ desktop session.
   but other graphics boards may differ.
 
 The tags `irix-working-60fps`, `irix-working-80fps`, `irix-working-fullscreen`,
-`irix-working-prelit`, `irix-working-fastload`, `irix-working-smooth`, `irix-working-auto`, `irix-working-edges`, `irix-working-curves` and `irix-working-models` mark the main steps along the way.
+`irix-working-prelit`, `irix-working-fastload`, `irix-working-smooth`, `irix-working-auto`, `irix-working-edges`, `irix-working-curves`, `irix-working-models` and `irix-working-doors` mark the main steps along the way.
 
 ## Thanks
 
