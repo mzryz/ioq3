@@ -21,7 +21,8 @@ or (at your option) any later version.
 // are left out, and so are the inside corners of rooms if r_smoothEdges is 1.
 //
 // Curves get lines around their rims, and where they turn away from the viewer.
-// That's different in each frame, so it is found while drawing.
+// That's different in each frame, so it is found while drawing.  So are the outlines
+// of players, weapons and items, with the light that they have at the moment.
 
 #include "tr_local.h"
 
@@ -63,9 +64,26 @@ struct curveEdges_s {
 };
 
 typedef struct {
-	image_t	*image;
-	int		first, count;
+	image_t		*image;
+	qboolean	depthHack;		// the weapon in the player's hands
+	int			first, count;
 } edgeRun_t;
+
+// an edge of a model.  Where the texture has a seam its two triangles have vertexes
+// of their own.
+typedef struct {
+	short	tris[2];			// the second one is -1 if there is nothing on that side
+	short	verts[2][2];
+} modelEdge_t;
+
+typedef struct {
+	int			numEdges;
+	modelEdge_t	edges[1];		// variable sized
+} modelEdges_t;
+
+#define MAX_MODEL_EDGES	4096	// surfaces of models
+#define MODEL_HASH		1024
+#define MAX_NOTED		64
 
 // for finding out which edges there are
 typedef struct {
@@ -90,7 +108,18 @@ static edgeVert_t	edgeVerts[MAX_EDGE_VERTS];
 static edgeRun_t	edgeRuns[MAX_EDGE_RUNS];
 static int			numEdgeVerts, numEdgeRuns;
 
-static double		statViews, statEdges, statCurves, statDropped;
+static modelEdges_t	*modelEdges[MAX_MODEL_EDGES];	// md3Surface_t's flags are the index, 0 for none
+static int			numModelEdges = 1;
+static int			modelMsec;
+
+// the surfaces of models in this batch
+static struct {
+	const md3Surface_t	*surface;
+	int					firstVert;
+} noted[MAX_NOTED];
+static int			numNoted;
+
+static double		statViews, statEdges, statCurves, statModels, statDropped;
 
 /*
 ================
@@ -348,7 +377,7 @@ void R_BuildEdges( world_t *world ) {
 	edgeMesh_t	mesh;
 
 	numEdgeVerts = numEdgeRuns = 0;
-	statViews = statEdges = statCurves = statDropped = 0;
+	statViews = statEdges = statCurves = statModels = statDropped = 0;
 	if ( !r_smoothEdges->integer ) {
 		return;
 	}
@@ -445,11 +474,12 @@ R_FreeEdges
 */
 void R_FreeEdges( void ) {
 	if ( statViews > 0 ) {
-		ri.Printf( PRINT_ALL, "Smooth edges: %.0f in each view, %.0f of them on curves, %.0f too many\n",
-			statEdges / statViews, statCurves / statViews, statDropped / statViews );
+		ri.Printf( PRINT_ALL, "Smooth edges: %.0f in each view, %.0f of them on curves, %.0f on models, %.0f too many\n",
+			statEdges / statViews, statCurves / statViews, statModels / statViews, statDropped / statViews );
+		ri.Printf( PRINT_ALL, "Smooth models: %d surfaces, prepared in %d ms\n", numModelEdges - 1, modelMsec );
 	}
 	numEdgeVerts = numEdgeRuns = 0;
-	statViews = statEdges = statCurves = statDropped = 0;
+	statViews = statEdges = statCurves = statModels = statDropped = 0;
 }
 
 /*
@@ -459,12 +489,13 @@ RB_EdgeRun
 The lines with this texture, there has to be room for another
 ================
 */
-static edgeRun_t *RB_EdgeRun( image_t *image ) {
+static edgeRun_t *RB_EdgeRun( image_t *image, qboolean depthHack ) {
 	edgeRun_t *run = numEdgeRuns ? &edgeRuns[numEdgeRuns - 1] : NULL;
 
-	if ( !run || run->image != image ) {
+	if ( !run || run->image != image || run->depthHack != depthHack ) {
 		run = &edgeRuns[numEdgeRuns++];
 		run->image = image;
+		run->depthHack = depthHack;
 		run->first = numEdgeVerts;
 		run->count = 0;
 	}
@@ -490,7 +521,7 @@ void RB_AddEdges( const surfaceEdges_t *edges, int dlightBits ) {
 		return;
 	}
 
-	run = RB_EdgeRun( edges->image );
+	run = RB_EdgeRun( edges->image, qfalse );
 	Com_Memcpy( &edgeVerts[numEdgeVerts], edges->verts, edges->numVerts * sizeof( edgeVerts[0] ) );
 	numEdgeVerts += edges->numVerts;
 	run->count += edges->numVerts;
@@ -569,7 +600,7 @@ void RB_AddCurveEdges( const srfGridMesh_t *grid, const int *columns, int numCol
 		statDropped++;
 		return;
 	}
-	run = RB_EdgeRun( edges->image );
+	run = RB_EdgeRun( edges->image, qfalse );
 
 #define SHOWS( facing )		( ( facing ) > 0 || ( edges->twoSided && ( facing ) ) )
 #define TURNS( one, other )	( ( one ) * ( other ) < 0 )
@@ -621,6 +652,252 @@ void RB_AddCurveEdges( const srfGridMesh_t *grid, const int *columns, int numCol
 
 /*
 ================
+R_ResetModelEdges
+================
+*/
+void R_ResetModelEdges( void ) {
+	numModelEdges = 1;
+	modelMsec = 0;
+	numNoted = 0;
+}
+
+/*
+================
+R_BuildModelEdges
+
+Finds out which triangles of a model are next to each other
+================
+*/
+void R_BuildModelEdges( md3Surface_t *surface ) {
+	const md3XyzNormal_t	*xyz = (const md3XyzNormal_t *)( (const byte *)surface + surface->ofsXyzNormals );
+	const md3Triangle_t		*tris = (const md3Triangle_t *)( (const byte *)surface + surface->ofsTriangles );
+	int						numVerts = surface->numVerts, numTris = surface->numTriangles;
+	int						last = ( surface->numFrames - 1 ) * numVerts;
+	int						hashes[MODEL_HASH];
+	int						*same, *next, i, j, k, count = 0, start = ri.Milliseconds();
+	modelEdge_t				*edges;
+	modelEdges_t			*out;
+
+	surface->flags = 0;
+	if ( !r_smoothEdges->integer || numModelEdges == MAX_MODEL_EDGES || numVerts < 3 || numTris < 1
+		|| surface->numFrames < 1 ) {
+		return;
+	}
+	same = ri.Malloc( numVerts * sizeof( *same ) );
+	next = ri.Malloc( MAX( numVerts, numTris * 3 ) * sizeof( *next ) );
+	edges = ri.Malloc( numTris * 3 * sizeof( *edges ) );
+
+	// vertexes in the same place, in the first frame and the last
+	Com_Memset( hashes, -1, sizeof( hashes ) );
+	for ( i = 0 ; i < numVerts ; i++ ) {
+		int hash = ( xyz[i].xyz[0] * 73 + xyz[i].xyz[1] * 179 + xyz[i].xyz[2] * 283 ) & ( MODEL_HASH - 1 );
+
+		for ( j = hashes[hash] ; j >= 0 ; j = next[j] ) {
+			if ( !memcmp( xyz[i].xyz, xyz[j].xyz, sizeof( xyz->xyz ) )
+				&& !memcmp( xyz[last + i].xyz, xyz[last + j].xyz, sizeof( xyz->xyz ) ) ) {
+				break;
+			}
+		}
+		same[i] = j >= 0 ? j : i;
+		if ( j < 0 ) {
+			next[i] = hashes[hash];
+			hashes[hash] = i;
+		}
+	}
+
+	Com_Memset( hashes, -1, sizeof( hashes ) );
+	for ( i = 0 ; i < numTris ; i++ ) {
+		for ( k = 0 ; k < 3 ; k++ ) {
+			int a = tris[i].indexes[k], b = tris[i].indexes[( k + 1 ) % 3];
+			int hash;
+
+			if ( a < 0 || b < 0 || a >= numVerts || b >= numVerts ) {
+				count = 0;		// broken
+				i = numTris;
+				break;
+			}
+			if ( same[a] == same[b] ) {
+				continue;
+			}
+			hash = ( same[a] + same[b] ) * 31 & ( MODEL_HASH - 1 );
+			for ( j = hashes[hash] ; j >= 0 ; j = next[j] ) {
+				// the neighbour has it the other way around
+				if ( edges[j].tris[1] < 0 && same[edges[j].verts[0][0]] == same[b]
+					&& same[edges[j].verts[0][1]] == same[a] ) {
+					break;
+				}
+			}
+			if ( j >= 0 ) {
+				edges[j].tris[1] = i;
+				edges[j].verts[1][0] = a;
+				edges[j].verts[1][1] = b;
+				continue;
+			}
+			edges[count].tris[0] = i;
+			edges[count].tris[1] = -1;
+			edges[count].verts[0][0] = edges[count].verts[1][0] = a;
+			edges[count].verts[0][1] = edges[count].verts[1][1] = b;
+			next[count] = hashes[hash];
+			hashes[hash] = count++;
+		}
+	}
+
+	if ( count ) {
+		out = ri.Hunk_Alloc( sizeof( *out ) + ( count - 1 ) * sizeof( *edges ), h_low );
+		out->numEdges = count;
+		Com_Memcpy( out->edges, edges, count * sizeof( *edges ) );
+		modelEdges[numModelEdges] = out;
+		surface->flags = numModelEdges++;
+	}
+	ri.Free( edges );
+	ri.Free( next );
+	ri.Free( same );
+	modelMsec += ri.Milliseconds() - start;
+}
+
+/*
+================
+RB_NoteModelEdges
+
+Called before a surface of a model is added to the batch
+================
+*/
+void RB_NoteModelEdges( const md3Surface_t *surface ) {
+	if ( numNoted < MAX_NOTED ) {
+		noted[numNoted].surface = surface;
+		noted[numNoted].firstVert = tess.numVertexes;
+		numNoted++;
+	}
+}
+
+void RB_ForgetModelEdges( void ) {
+	numNoted = 0;
+}
+
+/*
+================
+RB_ModelStage
+
+The one with the model's own texture, or NULL if one line can't look like the model
+================
+*/
+static const shaderStage_t *RB_ModelStage( void ) {
+	const shaderStage_t	*found = NULL;
+	int					i;
+
+	if ( tess.shader->sort != SS_OPAQUE || tess.shader->entityMergable ) {
+		return NULL;
+	}
+	for ( i = 0 ; i < MAX_SHADER_STAGES && tess.xstages[i] ; i++ ) {
+		const shaderStage_t	*stage = tess.xstages[i];
+		int					blend = stage->stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+
+		if ( stage->rgbGen == CGEN_LIGHTING_DIFFUSE && stage->bundle[0].tcGen == TCGEN_TEXTURE
+			&& !stage->bundle[0].numTexMods && stage->bundle[0].numImageAnimations <= 1
+			&& !stage->bundle[0].isVideoMap && !( stage->stateBits & GLS_ATEST_BITS )
+			&& ( !blend || blend == ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO )
+				|| blend == ( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA ) ) ) {
+			found = stage;
+		} else if ( blend != ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) ) {
+			// anything but a glow on top can change the colour completely
+			found = NULL;
+		}
+	}
+	return found;
+}
+
+/*
+================
+RB_AddModelEdges
+
+Called when a batch has been drawn, while its vertexes and colours are still there.
+The lines are moved to where they are in the world, as they get drawn later.
+================
+*/
+void RB_AddModelEdges( void ) {
+	static signed char		facing[SHADER_MAX_INDEXES / 3];
+	const orientationr_t	*or = &backEnd.or;
+	const shaderStage_t		*stage;
+	edgeRun_t				*run;
+	vec3_t					delta, eye;
+	qboolean				twoSided;
+	int						i, j, k, count = numNoted;
+
+	numNoted = 0;
+	if ( !count || !r_smoothModels->integer || tess.fogNum || numEdgeRuns == MAX_EDGE_RUNS ) {
+		return;
+	}
+	stage = RB_ModelStage();
+	if ( !stage ) {
+		return;
+	}
+	if ( tess.xstages[1] ) {
+		RB_CalcDiffuseColor( (unsigned char *)tess.svars.colors );	// another stage's are there now
+	}
+	run = RB_EdgeRun( stage->bundle[0].image[0], ( backEnd.currentEntity->e.renderfx & RF_DEPTHHACK ) != 0 );
+	twoSided = tess.shader->cullType == CT_TWO_SIDED;
+
+	// the viewer from the model's point of view, which may be larger than normal
+	VectorSubtract( backEnd.viewParms.or.origin, or->origin, delta );
+	for ( i = 0 ; i < 3 ; i++ ) {
+		float size = DotProduct( or->axis[i], or->axis[i] );
+
+		eye[i] = size > 0 ? DotProduct( delta, or->axis[i] ) / size : 0;
+	}
+
+	for ( i = 0 ; i < count ; i++ ) {
+		const md3Surface_t	*surface = noted[i].surface;
+		const modelEdges_t	*edges = modelEdges[surface->flags];
+		const int			*index = (const int *)( (const byte *)surface + surface->ofsTriangles );
+		int					first = noted[i].firstVert;
+
+		for ( j = 0 ; j < surface->numTriangles ; j++, index += 3 ) {
+			const float	*a = tess.xyz[first + index[0]], *b = tess.xyz[first + index[1]];
+			const float	*c = tess.xyz[first + index[2]];
+			vec3_t		u, v, normal;
+			float		d;
+
+			VectorSubtract( b, a, u );
+			VectorSubtract( c, a, v );
+			CrossProduct( v, u, normal );		// front sides are clockwise
+			d = ( eye[0] - a[0] ) * normal[0] + ( eye[1] - a[1] ) * normal[1] + ( eye[2] - a[2] ) * normal[2];
+			facing[j] = d > 0;
+		}
+
+		for ( j = 0 ; j < edges->numEdges ; j++ ) {
+			const modelEdge_t	*edge = &edges->edges[j];
+			int					side = !facing[edge->tris[0]];	// that is seen
+			edgeVert_t			*out;
+
+			if ( edge->tris[1] >= 0 ? facing[edge->tris[0]] == facing[edge->tris[1]] : side && !twoSided ) {
+				continue;
+			}
+			if ( numEdgeVerts + 2 > MAX_EDGE_VERTS ) {
+				statDropped++;
+				continue;
+			}
+			out = &edgeVerts[numEdgeVerts];
+			for ( k = 0 ; k < 2 ; k++, out++ ) {
+				int			vert = first + edge->verts[side][k];
+				const float	*xyz = tess.xyz[vert];
+
+				out->xyz[0] = or->origin[0] + xyz[0] * or->axis[0][0] + xyz[1] * or->axis[1][0] + xyz[2] * or->axis[2][0];
+				out->xyz[1] = or->origin[1] + xyz[0] * or->axis[0][1] + xyz[1] * or->axis[1][1] + xyz[2] * or->axis[2][1];
+				out->xyz[2] = or->origin[2] + xyz[0] * or->axis[0][2] + xyz[1] * or->axis[1][2] + xyz[2] * or->axis[2][2];
+				out->st[0] = tess.texCoords[vert][0][0];
+				out->st[1] = tess.texCoords[vert][0][1];
+				Com_Memcpy( out->color, &tess.svars.colors[vert], sizeof( out->color ) );
+				out->color[3] = 255;
+			}
+			numEdgeVerts += 2;
+			run->count += 2;
+			statModels++;
+		}
+	}
+}
+
+/*
+================
 RB_BlurEdges
 
 A line only shows how fast the texture goes by along it, not across it.  On a floor
@@ -647,12 +924,14 @@ static void RB_BlurEdges( float bias, qboolean image ) {
 ================
 RB_DrawEdges
 
-Called when all solid surfaces of the view are there
+Called when all solid surfaces of the view are there.  depthHack says how the depth range
+is set now.
 ================
 */
 void RB_DrawEdges( qboolean depthHack ) {
-	float	matrix[16];
-	int		i;
+	float		matrix[16];
+	qboolean	hadDepthHack = depthHack;
+	int			i;
 
 	if ( !numEdgeRuns ) {
 		return;
@@ -669,9 +948,6 @@ void RB_DrawEdges( qboolean depthHack ) {
 		matrix[i] = backEnd.viewParms.world.modelMatrix[i] * ( ( i & 3 ) == 3 ? 1.0f : EDGE_NEARER );
 	}
 	qglLoadMatrixf( matrix );
-	if ( depthHack ) {
-		qglDepthRange( 0, 1 );
-	}
 
 	GL_State( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
 	qglEnable( GL_LINE_SMOOTH );
@@ -687,6 +963,10 @@ void RB_DrawEdges( qboolean depthHack ) {
 		if ( !edgeRuns[i].count ) {
 			continue;		// a curve that didn't need any
 		}
+		if ( edgeRuns[i].depthHack != depthHack ) {
+			depthHack = edgeRuns[i].depthHack;
+			qglDepthRange( 0, depthHack ? 0.3 : 1 );
+		}
 		GL_Bind( edgeRuns[i].image );
 		RB_BlurEdges( r_smoothEdgeBlur->value, qtrue );
 		glDrawArrays( GL_LINES, edgeRuns[i].first, edgeRuns[i].count );
@@ -696,8 +976,8 @@ void RB_DrawEdges( qboolean depthHack ) {
 
 	glLineWidth( 1 );
 	qglDisable( GL_LINE_SMOOTH );
-	if ( depthHack ) {
-		qglDepthRange( 0, 0.3 );
+	if ( depthHack != hadDepthHack ) {
+		qglDepthRange( 0, hadDepthHack ? 0.3 : 1 );
 	}
 	qglLoadMatrixf( backEnd.or.modelMatrix );
 	numEdgeVerts = numEdgeRuns = 0;

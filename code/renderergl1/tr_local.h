@@ -1068,6 +1068,7 @@ extern cvar_t	*r_bakeLight;	// multiply the light into the walls' textures: 1 = 
 extern cvar_t	*r_smoothEdges;	// hide jagged edges under smooth lines: 1 = where they show most, 2 = inside corners too
 extern cvar_t	*r_smoothEdgeWidth;	// 0 = not now, for comparing
 extern cvar_t	*r_smoothCurves;	// do that for curves too
+extern cvar_t	*r_smoothModels;	// and for players, weapons and items
 extern cvar_t	*r_smoothEdgeBlur;	// use smaller textures for them, or they get specks
 extern cvar_t	*r_bakeMegs;	// texture memory to use for that
 extern cvar_t	*r_bakePage;	// size of those textures: 512 or 1024
@@ -1691,6 +1692,11 @@ void R_BuildEdges( world_t *world );
 void R_FreeEdges( void );
 void RB_AddEdges( const surfaceEdges_t *edges, int dlightBits );
 void RB_AddCurveEdges( const srfGridMesh_t *grid, const int *columns, int numColumns, const int *rows, int numRows, int dlightBits );
+void R_ResetModelEdges( void );
+void R_BuildModelEdges( md3Surface_t *surface );
+void RB_NoteModelEdges( const md3Surface_t *surface );
+void RB_AddModelEdges( void );
+void RB_ForgetModelEdges( void );
 void RB_DrawEdges( qboolean depthHack );
 void R_FreeWorldLists( void );
 void RB_BeginStaticSurfaces( void );

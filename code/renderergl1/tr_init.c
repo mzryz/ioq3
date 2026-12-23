@@ -132,6 +132,7 @@ cvar_t	*r_smoothEdges;
 cvar_t	*r_smoothEdgeWidth;
 cvar_t	*r_smoothEdgeBlur;
 cvar_t	*r_smoothCurves;
+cvar_t	*r_smoothModels;
 cvar_t	*r_bakeMegs;
 cvar_t	*r_bakePage;
 cvar_t	*r_bakeDetail;
@@ -1112,6 +1113,7 @@ void R_Register( void )
 	r_smoothEdgeWidth = ri.Cvar_Get( "r_smoothEdgeWidth", "1", 0 );
 	r_smoothEdgeBlur = ri.Cvar_Get( "r_smoothEdgeBlur", "1.5", 0 );
 	r_smoothCurves = ri.Cvar_Get( "r_smoothCurves", "1", 0 );
+	r_smoothModels = ri.Cvar_Get( "r_smoothModels", "1", 0 );
 	r_bakeMegs = ri.Cvar_Get( "r_bakeMegs", "48", CVAR_ARCHIVE | CVAR_LATCH );
 	r_bakePage = ri.Cvar_Get( "r_bakePage", "512", CVAR_ARCHIVE | CVAR_LATCH );
 	r_bakeDetail = ri.Cvar_Get( "r_bakeDetail", "0.6", CVAR_ARCHIVE | CVAR_LATCH );

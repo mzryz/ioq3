@@ -751,6 +751,12 @@ static void RB_SurfaceMesh(md3Surface_t *surface) {
 
 	RB_CHECKOVERFLOW( surface->numVerts, surface->numTriangles*3 );
 
+#ifdef USE_NATIVE_X11
+	if ( surface->flags ) {
+		RB_NoteModelEdges( surface );
+	}
+#endif
+
 	LerpMeshVertexes (surface, backlerp);
 
 	triangles = (int *) ((byte *)surface + surface->ofsTriangles);

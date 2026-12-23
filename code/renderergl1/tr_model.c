@@ -516,6 +516,9 @@ static qboolean R_LoadMD3 (model_t *mod, int lod, void *buffer, const char *mod_
             xyz->normal = LittleShort( xyz->normal );
         }
 
+#ifdef USE_NATIVE_X11
+		R_BuildModelEdges( surf );
+#endif
 
 		// find the next surface
 		surf = (md3Surface_t *)( (byte *)surf + surf->ofsEnd );
@@ -900,6 +903,9 @@ void R_ModelInit( void ) {
 
 	// leave a space for NULL model
 	tr.numModels = 0;
+#ifdef USE_NATIVE_X11
+	R_ResetModelEdges();
+#endif
 
 	mod = R_AllocModel();
 	mod->type = MOD_BAD;

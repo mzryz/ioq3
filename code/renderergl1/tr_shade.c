@@ -353,6 +353,7 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 
 #ifdef USE_NATIVE_X11
 	RB_BeginStaticSurfaces();
+	RB_ForgetModelEdges();
 #endif
 
 
@@ -1367,6 +1368,10 @@ void RB_EndSurface( void ) {
 	// call off to shader specific tess end function
 	//
 	tess.currentStageIteratorFunc();
+
+#ifdef USE_NATIVE_X11
+	RB_AddModelEdges();
+#endif
 
 	//
 	// draw debugging stuff
