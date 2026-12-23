@@ -30,7 +30,7 @@ struct worker_s {
 	int				quit;
 };
 
-static int NumProcessors( void )
+int Worker_NumProcessors( void )
 {
 #if defined( _SC_NPROC_ONLN )			// IRIX
 	return (int)sysconf( _SC_NPROC_ONLN );
@@ -87,7 +87,7 @@ worker_t *Worker_Create( const char *name, void (*job)( void ) )
 	sigset_t	block, old;
 	const char	*how = NULL;
 
-	if( NumProcessors() < 2 )
+	if( Worker_NumProcessors() < 2 )
 	{
 		fprintf( stderr, "%s: only one processor\n", name );
 		return NULL;

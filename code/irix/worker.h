@@ -13,6 +13,8 @@ or (at your option) any later version.
 
 typedef struct worker_s worker_t;
 
+int			Worker_NumProcessors( void );
+
 // returns NULL if there is only one processor, or no thread could be started
 worker_t	*Worker_Create( const char *name, void (*job)( void ) );
 void		Worker_Run( worker_t *worker );		// waits for the previous job first

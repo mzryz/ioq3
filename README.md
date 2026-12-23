@@ -9,7 +9,7 @@ please report problems here and not to them.
 
 **Contents:** [What it does](#what-it-does) · [Speed](#speed) · [What you need](#what-you-need) ·
 [Quick start](#quick-start) · [Where files go](#where-files-go) ·
-[Using two processors](#using-two-processors) · [Pre-lit walls](#pre-lit-walls) ·
+[Using two or more processors](#using-two-or-more-processors) · [Pre-lit walls](#pre-lit-walls) ·
 [Screen modes](#screen-modes) ·
 [Other settings](#other-settings) · [Quirks](#quirks) · [Troubleshooting](#troubleshooting) ·
 [For developers](#for-developers) · [Thanks](#thanks)
@@ -111,27 +111,34 @@ a terminal on that desktop first.
 - **Use `./play`, not the program itself.** It sets these folders up and turns on the native game
   code.
 
-## Using two processors
+## Using two or more processors
 
 Both settings are off until you turn them on, and are remembered afterwards.
 
 | Setting | What it does | To apply it in the game |
 |---|---|---|
-| `r_smp 1` | Draws on the second processor | `/vid_restart` |
-| `s_mixThread 1` | Mixes sound on the second processor | `/snd_restart` |
+| `r_smp 1` | Draws on another processor | `/vid_restart` |
+| `s_mixThread 1` | Mixes sound on another processor | `/snd_restart` |
 
 Which to use:
 
 | Your machine | Use | Why |
 |---|---|---|
 | Two processors | `r_smp 1` and `s_mixThread 1` | The fastest |
+| Three or more | `r_smp 1` and `s_mixThread 1` | The game, drawing and sound each get their own |
 | Two processors, but drawing looks wrong | `r_smp 0` and `s_mixThread 1` | Still faster than using one |
 | One processor | It doesn't matter | The game sees that there's only one, and carries on without threads |
 
-**The two don't add up.** While `r_smp` is drawing on the second processor, sound stays on the
+**With two processors, they don't add up.** While `r_smp` is drawing on the second processor, sound stays on the
 first, even with `s_mixThread 1`. Running both on the second processor was slower (74 frames per
 second against 83), so the game avoids it. It's still worth leaving `s_mixThread` on, as it takes
 over whenever `r_smp` isn't in use.
+
+**With three or more, sound keeps its own thread while `r_smp` is drawing.** This hasn't been timed on a
+real machine yet. It may not be much faster, as drawing usually takes the longest. To compare, use
+`s_mixThread 0` and `s_mixThread 1` with `r_smp 1`. `play.log` says how many processors were found:
+
+    Sound mixer: 4 processors, always in its own thread
 
 To check that it's working, look in `play.log` for `...drawing in a separate thread`. When you
 quit, a line like this shows how it went:
@@ -309,7 +316,7 @@ desktop session.
   but other graphics boards may differ.
 
 The tags `irix-working-60fps`, `irix-working-80fps`, `irix-working-fullscreen`,
-`irix-working-prelit`, `irix-working-fastload`, `irix-working-smooth`, `irix-working-auto`, `irix-working-edges`, `irix-working-curves`, `irix-working-models` and `irix-working-doors` mark the main steps along the way.
+`irix-working-prelit`, `irix-working-fastload`, `irix-working-smooth`, `irix-working-auto`, `irix-working-edges`, `irix-working-curves`, `irix-working-models`, `irix-working-doors` and `irix-working-threads` mark the main steps along the way.
 
 ## Thanks
 

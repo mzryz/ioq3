@@ -40,6 +40,7 @@ static struct {
 } mix;
 
 static worker_t *mixer;
+static qboolean mixWhileDrawing;		// there is a processor for each of the three
 
 static void S_MixJob( void ) {
 	S_PaintChannels( mix.endtime );
@@ -47,7 +48,14 @@ static void S_MixJob( void ) {
 
 void S_StartMixer( void ) {
 	if ( !mixer && Cvar_Get( "s_mixThread", "0", CVAR_ARCHIVE )->integer ) {
+		int processors = Worker_NumProcessors();
+
 		mixer = Worker_Create( "Sound mixer", S_MixJob );
+		mixWhileDrawing = processors > 2;
+		if ( mixer ) {
+			Com_Printf( "Sound mixer: %d processors, %s\n", processors, mixWhileDrawing
+				? "always in its own thread" : "in its own thread unless r_smp is drawing in one" );
+		}
 	}
 }
 
@@ -73,10 +81,10 @@ void S_MixInBackground( int endtime ) {
 		s_paintedtime = endtime;
 	}
 
-	// With the renderer in a thread of its own, both processors are busy, and
+	// With the renderer in a thread of its own, two processors are both busy, and
 	// the mixer would only interrupt it.  A video has to have each frame's
 	// sound in order.
-	if ( mixer && !Cvar_VariableIntegerValue( "r_threadActive" ) && !CL_VideoRecording() ) {
+	if ( mixer && ( mixWhileDrawing || !Cvar_VariableIntegerValue( "r_threadActive" ) ) && !CL_VideoRecording() ) {
 		Worker_Run( mixer );
 	} else {
 		S_MixJob();
