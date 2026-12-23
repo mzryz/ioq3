@@ -925,6 +925,12 @@ static void RB_SurfaceGrid( srfGridMesh_t *cv ) {
 	heightTable[lodHeight] = cv->height-1;
 	lodHeight++;
 
+#ifdef USE_NATIVE_X11
+	if ( cv->edges ) {
+		RB_AddCurveEdges( cv, widthTable, lodWidth, heightTable, lodHeight, dlightBits );
+	}
+#endif
+
 
 	// very large grids may have more points or indexes than can be fit
 	// in the tess structure, so we may have to issue it in multiple passes

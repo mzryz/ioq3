@@ -181,7 +181,7 @@ saved `0`, so use `-1` once to get the new behaviour.
 
 ## Smooth edges
 
-This hides the jagged edges of walls by drawing a thin smooth line along them. It's **off by default**, and
+This hides the jagged edges of walls, arches and pillars by drawing a thin smooth line along them. It's **off by default**, and
 it needs pre-lit walls:
 
     ./play +set r_smoothEdges 1
@@ -194,15 +194,17 @@ Or in the game's console, type `/r_smoothEdges 1` and then `/vid_restart`. The g
 | 1 | Edges that stick out or end in the open, where it shows most |
 | 2 | Inside corners too, such as where a wall meets the floor |
 
-On the test machine's V12 it costs about 8% of the speed:
+On the test machine's V12, setting 2 costs about 10% of the speed:
 
-| | Off | 1 | 2 |
-|---|---|---|---|
-| 640x480 | 107 fps | 98 fps | 97 fps |
-| 800x600 | 94 fps | 88 fps | not measured |
+| | Off | 2 |
+|---|---|---|
+| 640x480 | 107 fps | 95 to 98 fps |
+| 800x600 | 94 fps | 86 fps |
 
-Curved surfaces, doors, players, weapons and see-through textures stay jagged, and so do walls while a
-moving light shines on them.
+Setting 1 is about 1 frame per second faster.
+
+Doors, players, weapons and see-through textures stay jagged. So do walls and curves with extra effects, and
+any that a moving light shines on.
 
 Smoothing the whole picture was tried as well. Drawing it at twice the height and shrinking it halved the
 speed at 640x480, because the V12 is slow at copying the picture. Its accumulation buffer was slower still.
@@ -305,7 +307,7 @@ desktop session.
   but other graphics boards may differ.
 
 The tags `irix-working-60fps`, `irix-working-80fps`, `irix-working-fullscreen`,
-`irix-working-prelit`, `irix-working-fastload`, `irix-working-smooth`, `irix-working-auto` and `irix-working-edges` mark the main steps along the way.
+`irix-working-prelit`, `irix-working-fastload`, `irix-working-smooth`, `irix-working-auto`, `irix-working-edges` and `irix-working-curves` mark the main steps along the way.
 
 ## Thanks
 

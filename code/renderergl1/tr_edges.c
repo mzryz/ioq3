@@ -19,6 +19,9 @@ or (at your option) any later version.
 // This needs walls with the light in their textures already, see tr_bake.c, as
 // one line is enough for those.  Edges between surfaces that continue each other
 // are left out, and so are the inside corners of rooms if r_smoothEdges is 1.
+//
+// Curves get lines around their rims, and where they turn away from the viewer.
+// That's different in each frame, so it is found while drawing.
 
 #include "tr_local.h"
 
@@ -51,6 +54,14 @@ struct surfaceEdges_s {
 	edgeVert_t	verts[1];			// variable sized, two for each edge
 };
 
+enum { RIM_TOP, RIM_BOTTOM, RIM_LEFT, RIM_RIGHT, NUM_RIMS };
+
+struct curveEdges_s {
+	image_t		*image;
+	qboolean	twoSided;
+	qboolean	joined[NUM_RIMS];	// another curve goes on smoothly there
+};
+
 typedef struct {
 	image_t	*image;
 	int		first, count;
@@ -79,7 +90,7 @@ static edgeVert_t	edgeVerts[MAX_EDGE_VERTS];
 static edgeRun_t	edgeRuns[MAX_EDGE_RUNS];
 static int			numEdgeVerts, numEdgeRuns;
 
-static double		statViews, statEdges, statDropped;
+static double		statViews, statEdges, statCurves, statDropped;
 
 /*
 ================
@@ -208,6 +219,123 @@ static qboolean R_EdgeShows( const edge_t *edge, const edge_t *edges, int first 
 
 /*
 ================
+R_RimVert
+
+The vertexes along one side of a curve
+================
+*/
+static const drawVert_t *R_RimVert( const srfGridMesh_t *grid, int rim, int i ) {
+	switch ( rim ) {
+	case RIM_TOP:
+		return &grid->verts[i];
+	case RIM_BOTTOM:
+		return &grid->verts[( grid->height - 1 ) * grid->width + i];
+	case RIM_LEFT:
+		return &grid->verts[i * grid->width];
+	default:
+		return &grid->verts[i * grid->width + grid->width - 1];
+	}
+}
+
+static int R_RimLength( const srfGridMesh_t *grid, int rim ) {
+	return rim == RIM_TOP || rim == RIM_BOTTOM ? grid->width : grid->height;
+}
+
+static qboolean R_SamePlace( const drawVert_t *a, const drawVert_t *b ) {
+	return fabs( a->xyz[0] - b->xyz[0] ) < 0.1f && fabs( a->xyz[1] - b->xyz[1] ) < 0.1f
+		&& fabs( a->xyz[2] - b->xyz[2] ) < 0.1f;
+}
+
+/*
+================
+R_RimsJoin
+
+Whether two curves have a side in common, and go on in the same direction there
+================
+*/
+static qboolean R_RimsJoin( const srfGridMesh_t *a, int rimA, const srfGridMesh_t *b, int rimB ) {
+	int					lengthA = R_RimLength( a, rimA ), lengthB = R_RimLength( b, rimB ), i;
+	const drawVert_t	*start = R_RimVert( a, rimA, 0 ), *end = R_RimVert( a, rimA, lengthA - 1 );
+	const drawVert_t	*first = R_RimVert( b, rimB, 0 ), *last = R_RimVert( b, rimB, lengthB - 1 );
+	const drawVert_t	*middle;
+
+	if ( R_SamePlace( start, last ) && R_SamePlace( end, first ) ) {
+		const drawVert_t *swap = first;
+
+		first = last;
+		last = swap;
+	} else if ( !R_SamePlace( start, first ) || !R_SamePlace( end, last ) ) {
+		return qfalse;
+	}
+	if ( DotProduct( start->normal, first->normal ) < 0.9f || DotProduct( end->normal, last->normal ) < 0.9f ) {
+		return qfalse;
+	}
+
+	// not another way between the same two points
+	middle = R_RimVert( a, rimA, lengthA / 2 );
+	for ( i = 0 ; i < lengthB ; i++ ) {
+		if ( Distance( middle->xyz, R_RimVert( b, rimB, i )->xyz ) < 1 ) {
+			return qtrue;
+		}
+	}
+	return lengthA != lengthB;
+}
+
+/*
+================
+R_BuildCurveEdges
+================
+*/
+static void R_BuildCurveEdges( msurface_t *surfs, int numSurfs ) {
+	srfGridMesh_t	**grids;
+	int				i, j, k, l, numGrids = 0, joins = 0, start = ri.Milliseconds();
+
+	grids = ri.Hunk_AllocateTempMemory( ( numSurfs + 1 ) * sizeof( *grids ) );
+	for ( i = 0 ; i < numSurfs ; i++ ) {
+		srfGridMesh_t *grid = (srfGridMesh_t *)surfs[i].data;
+
+		if ( *surfs[i].data != SF_GRID || !R_WantsSmoothEdges( surfs[i].shader ) ) {
+			continue;
+		}
+		grid->edges = ri.Hunk_Alloc( sizeof( *grid->edges ), h_low );
+		grid->edges->image = surfs[i].shader->stages[0]->bundle[0].image[0];
+		grid->edges->twoSided = surfs[i].shader->cullType == CT_TWO_SIDED;
+		grids[numGrids++] = grid;
+	}
+
+	for ( i = 0 ; i < numGrids ; i++ ) {
+		for ( j = i ; j < numGrids ; j++ ) {
+			// most of them are nowhere near
+			for ( k = 0 ; k < 3 ; k++ ) {
+				if ( grids[i]->meshBounds[0][k] > grids[j]->meshBounds[1][k] + 1
+					|| grids[j]->meshBounds[0][k] > grids[i]->meshBounds[1][k] + 1 ) {
+					break;
+				}
+			}
+			if ( k < 3 ) {
+				continue;
+			}
+			for ( k = 0 ; k < NUM_RIMS ; k++ ) {
+				for ( l = 0 ; l < NUM_RIMS ; l++ ) {
+					if ( ( i != j || k < l ) && R_RimsJoin( grids[i], k, grids[j], l ) ) {
+						grids[i]->edges->joined[k] = qtrue;
+						grids[j]->edges->joined[l] = qtrue;
+						joins++;
+					}
+				}
+			}
+		}
+	}
+	ri.Hunk_FreeTempMemory( grids );
+
+	if ( numGrids ) {
+		ri.Printf( PRINT_ALL, "Smooth curves: %d, joined in %d places, found in %d ms\n",
+			numGrids, joins, ri.Milliseconds() - start );
+	}
+}
+
+/*
+================
 R_BuildEdges
 ================
 */
@@ -220,10 +348,11 @@ void R_BuildEdges( world_t *world ) {
 	edgeMesh_t	mesh;
 
 	numEdgeVerts = numEdgeRuns = 0;
-	statViews = statEdges = statDropped = 0;
+	statViews = statEdges = statCurves = statDropped = 0;
 	if ( !r_smoothEdges->integer ) {
 		return;
 	}
+	R_BuildCurveEdges( surfs, numSurfs );
 
 	for ( i = 0 ; i < numSurfs ; i++ ) {
 		if ( surfs[i].shader->sort == SS_OPAQUE && !surfs[i].shader->isSky && R_GetEdgeMesh( &surfs[i], &mesh ) ) {
@@ -316,11 +445,30 @@ R_FreeEdges
 */
 void R_FreeEdges( void ) {
 	if ( statViews > 0 ) {
-		ri.Printf( PRINT_ALL, "Smooth edges: %.0f in each view, %.0f too many\n",
-			statEdges / statViews, statDropped / statViews );
+		ri.Printf( PRINT_ALL, "Smooth edges: %.0f in each view, %.0f of them on curves, %.0f too many\n",
+			statEdges / statViews, statCurves / statViews, statDropped / statViews );
 	}
 	numEdgeVerts = numEdgeRuns = 0;
-	statViews = statEdges = statDropped = 0;
+	statViews = statEdges = statCurves = statDropped = 0;
+}
+
+/*
+================
+RB_EdgeRun
+
+The lines with this texture, there has to be room for another
+================
+*/
+static edgeRun_t *RB_EdgeRun( image_t *image ) {
+	edgeRun_t *run = numEdgeRuns ? &edgeRuns[numEdgeRuns - 1] : NULL;
+
+	if ( !run || run->image != image ) {
+		run = &edgeRuns[numEdgeRuns++];
+		run->image = image;
+		run->first = numEdgeVerts;
+		run->count = 0;
+	}
+	return run;
 }
 
 /*
@@ -342,16 +490,133 @@ void RB_AddEdges( const surfaceEdges_t *edges, int dlightBits ) {
 		return;
 	}
 
-	run = numEdgeRuns ? &edgeRuns[numEdgeRuns - 1] : NULL;
-	if ( !run || run->image != edges->image ) {
-		run = &edgeRuns[numEdgeRuns++];
-		run->image = edges->image;
-		run->first = numEdgeVerts;
-		run->count = 0;
-	}
+	run = RB_EdgeRun( edges->image );
 	Com_Memcpy( &edgeVerts[numEdgeVerts], edges->verts, edges->numVerts * sizeof( edgeVerts[0] ) );
 	numEdgeVerts += edges->numVerts;
 	run->count += edges->numVerts;
+}
+
+/*
+================
+RB_AddCurveLine
+================
+*/
+static void RB_AddCurveLine( edgeRun_t *run, const drawVert_t *a, const drawVert_t *b ) {
+	edgeVert_t	*out = &edgeVerts[numEdgeVerts];
+	int			i;
+
+	if ( numEdgeVerts + 2 > MAX_EDGE_VERTS ) {
+		statDropped++;
+		return;
+	}
+	for ( i = 0 ; i < 2 ; i++, out++, a = b ) {
+		VectorCopy( a->xyz, out->xyz );
+		out->st[0] = a->st[0];
+		out->st[1] = a->st[1];
+		Com_Memcpy( out->color, a->color, sizeof( out->color ) );
+		out->color[3] = 255;
+	}
+	numEdgeVerts += 2;
+	run->count += 2;
+	statCurves++;
+}
+
+/*
+================
+RB_CurveFacing
+
+1 if the front of a triangle is towards the viewer, -1 if it's the back, and 0 if there
+is no triangle.  *steep is set if it is seen from the side, or nearly.
+================
+*/
+static int RB_CurveFacing( const drawVert_t *a, const drawVert_t *b, const drawVert_t *c, qboolean *steep ) {
+	vec3_t	u, v, normal, eye;
+	float	d, size;
+
+	VectorSubtract( b->xyz, a->xyz, u );
+	VectorSubtract( c->xyz, a->xyz, v );
+	CrossProduct( v, u, normal );		// front sides are clockwise
+	size = DotProduct( normal, normal );
+	if ( size < 0.001f ) {
+		return 0;
+	}
+	VectorSubtract( backEnd.viewParms.or.origin, a->xyz, eye );
+	d = DotProduct( normal, eye );
+	*steep = d * d < 0.16f * size * DotProduct( eye, eye );
+	return d > 0 ? 1 : -1;
+}
+
+/*
+================
+RB_AddCurveEdges
+
+Called for each curve that is drawn, with the rows and columns that are used at this
+distance.  Each square has two triangles, divided from its bottom left to its top right
+like in RB_SurfaceGrid.
+================
+*/
+void RB_AddCurveEdges( const srfGridMesh_t *grid, const int *columns, int numColumns,
+		const int *rows, int numRows, int dlightBits ) {
+	const curveEdges_t	*edges = grid->edges;
+	int					above[MAX_GRID_SIZE];
+	edgeRun_t			*run;
+	int					i, j;
+
+	if ( !r_smoothCurves->integer || dlightBits || tess.fogNum || backEnd.currentEntity != &tr.worldEntity ) {
+		return;
+	}
+	if ( numEdgeRuns == MAX_EDGE_RUNS ) {
+		statDropped++;
+		return;
+	}
+	run = RB_EdgeRun( edges->image );
+
+#define SHOWS( facing )		( ( facing ) > 0 || ( edges->twoSided && ( facing ) ) )
+#define TURNS( one, other )	( ( one ) * ( other ) < 0 )
+
+	for ( i = 0 ; i < numRows - 1 ; i++ ) {
+		const drawVert_t	*top = grid->verts + rows[i] * grid->width;
+		const drawVert_t	*bottom = grid->verts + rows[i + 1] * grid->width;
+		int					left = 0;
+
+		for ( j = 0 ; j < numColumns - 1 ; j++ ) {
+			const drawVert_t	*a = top + columns[j], *b = top + columns[j + 1];
+			const drawVert_t	*c = bottom + columns[j], *d = bottom + columns[j + 1];
+			qboolean			steep[2] = { qfalse, qfalse };
+			int					first = RB_CurveFacing( a, c, b, &steep[0] );
+			int					second = RB_CurveFacing( b, c, d, &steep[1] );
+
+			if ( TURNS( first, second ) ) {
+				RB_AddCurveLine( run, c, b );
+			}
+			// where one triangle has no size, the other one is next to the neighbour
+			if ( !first ) {
+				first = second;
+				steep[0] = steep[1];
+			} else if ( !second ) {
+				second = first;
+				steep[1] = steep[0];
+			}
+
+			if ( i ? TURNS( above[j], first ) : SHOWS( first ) && ( steep[0] || !edges->joined[RIM_TOP] ) ) {
+				RB_AddCurveLine( run, a, b );
+			}
+			if ( j ? TURNS( left, first ) : SHOWS( first ) && ( steep[0] || !edges->joined[RIM_LEFT] ) ) {
+				RB_AddCurveLine( run, a, c );
+			}
+			if ( i == numRows - 2 && SHOWS( second ) && ( steep[1] || !edges->joined[RIM_BOTTOM] ) ) {
+				RB_AddCurveLine( run, c, d );
+			}
+			if ( j == numColumns - 2 && SHOWS( second ) && ( steep[1] || !edges->joined[RIM_RIGHT] ) ) {
+				RB_AddCurveLine( run, b, d );
+			}
+			above[j] = second;
+			left = second;
+		}
+	}
+
+#undef SHOWS
+#undef TURNS
 }
 
 /*
@@ -419,6 +684,9 @@ void RB_DrawEdges( qboolean depthHack ) {
 	qglColorPointer( 4, GL_UNSIGNED_BYTE, sizeof( edgeVert_t ), edgeVerts[0].color );
 	RB_BlurEdges( r_smoothEdgeBlur->value, qfalse );
 	for ( i = 0 ; i < numEdgeRuns ; i++ ) {
+		if ( !edgeRuns[i].count ) {
+			continue;		// a curve that didn't need any
+		}
 		GL_Bind( edgeRuns[i].image );
 		RB_BlurEdges( r_smoothEdgeBlur->value, qtrue );
 		glDrawArrays( GL_LINES, edgeRuns[i].first, edgeRuns[i].count );
