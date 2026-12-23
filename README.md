@@ -161,7 +161,7 @@ change with `/vid_restart`.
 
 - **The walls can look softer close up.** The game takes detail away only if the walls don't fit
   otherwise, so small maps such as q3dm1 stay almost as sharp as before.
-- **Maps take longer to load**: 3 to 5 seconds longer on the test machine, using both processors.
+- **Maps take longer to load**: 3 to 6 seconds longer on the test machine, using both processors.
 - **More memory isn't better.** 48 MB suits a V12 with 128 MB. Without less detailed walls, anything
   above that made the game hitch, and an early version that used 72 MB ran at 10 frames per second.
 - **Cards with less memory haven't been tested.** Start with a much lower `r_bakeMegs`, such as 8, and
@@ -269,7 +269,7 @@ desktop session.
   but other graphics boards may differ.
 
 The tags `irix-working-60fps`, `irix-working-80fps`, `irix-working-fullscreen`,
-`irix-working-prelit` and `irix-working-fastload` mark the main steps along the way.
+`irix-working-prelit`, `irix-working-fastload` and `irix-working-smooth` mark the main steps along the way.
 
 ## Thanks
 

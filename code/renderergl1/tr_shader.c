@@ -2698,7 +2698,7 @@ shader_t *R_BakedShader( const shader_t *original, image_t *image, int page ) {
 	shader.sort = original->sort;
 	stages[0].bundle[0].image[0] = image;
 	stages[0].active = qtrue;
-	stages[0].rgbGen = CGEN_IDENTITY;
+	stages[0].rgbGen = CGEN_EXACT_VERTEX;		// see R_StretchArea
 	stages[0].stateBits = GLS_DEFAULT;
 	return FinishShader();
 }

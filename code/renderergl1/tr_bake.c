@@ -91,6 +91,7 @@ typedef struct {
 
 	int			width, height;	// including gutters
 	int			page, x, y;
+	byte		color[4];		// what to multiply it with when drawing
 } area_t;
 
 // what one processor needs to make a page
@@ -106,6 +107,7 @@ typedef struct {
 typedef struct {
 	int			numVerts, numIndexes;
 	const float	*xyz, *st, *lm;
+	byte		*color;
 	int			stride;			// in floats
 	const int	*indexes;
 	int			gridWidth;		// of a grid, which has no indexes
@@ -269,6 +271,7 @@ static qboolean R_GetMesh( const msurface_t *surf, mesh_t *mesh ) {
 		mesh->xyz = face->points[0];
 		mesh->st = face->points[0] + 3;
 		mesh->lm = face->points[0] + 5;
+		mesh->color = (byte *)( face->points[0] + 7 );
 		mesh->stride = VERTEXSIZE;
 		return qtrue;
 	}
@@ -281,6 +284,7 @@ static qboolean R_GetMesh( const msurface_t *surf, mesh_t *mesh ) {
 		mesh->xyz = grid->verts[0].xyz;
 		mesh->st = grid->verts[0].st;
 		mesh->lm = grid->verts[0].lightmap;
+		mesh->color = (byte *)grid->verts[0].color;
 		mesh->stride = sizeof( drawVert_t ) / sizeof( float );
 		return qtrue;
 	}
@@ -945,6 +949,51 @@ static void R_BakeArea( const area_t *area, page_t *page ) {
 	}
 }
 
+/*
+================
+R_StretchArea
+
+5 bits are too few for dark walls.  So each colour is made as bright as it can be,
+and drawing darkens it again.
+================
+*/
+static void R_StretchArea( area_t *area, const page_t *page ) {
+	unsigned	*start = (unsigned *)page->pixels + area->y * pageSize + area->x;
+	byte		table[3][256];
+	int			most[3] = { 1, 1, 1 };
+	int			x, y, i, k;
+
+	for ( y = 0 ; y < area->height ; y++ ) {
+		const byte *in = (const byte *)( start + y * pageSize );
+
+		for ( x = 0 ; x < area->width ; x++, in += 4 ) {
+			if ( in[0] > most[0] ) most[0] = in[0];
+			if ( in[1] > most[1] ) most[1] = in[1];
+			if ( in[2] > most[2] ) most[2] = in[2];
+		}
+	}
+	for ( k = 0 ; k < 3 ; k++ ) {
+		area->color[k] = most[k];
+		for ( i = 0 ; i <= most[k] ; i++ ) {
+			table[k][i] = ( i * 255 + most[k] / 2 ) / most[k];
+		}
+	}
+	area->color[3] = 255;
+	if ( most[0] > 240 && most[1] > 240 && most[2] > 240 ) {
+		area->color[0] = area->color[1] = area->color[2] = 255;
+		return;		// not worth it
+	}
+	for ( y = 0 ; y < area->height ; y++ ) {
+		byte *out = (byte *)( start + y * pageSize );
+
+		for ( x = 0 ; x < area->width ; x++, out += 4 ) {
+			out[0] = table[0][out[0]];
+			out[1] = table[1][out[1]];
+			out[2] = table[2][out[2]];
+		}
+	}
+}
+
 // 0-255 to 0-31, for each of 8 amounts of dither
 static byte	fiveBits[8][256];
 
@@ -957,7 +1006,8 @@ another.
 ================
 */
 static void R_FinishPage( page_t *page ) {
-	// spreads what 5 bits can't show over neighbouring pixels
+	// spreads what 5 bits can't show over neighbouring pixels.  Green, which is about
+	// as bright as the others together, does the opposite, to hide the pattern.
 	static const byte dither[4][4] = { { 0, 4, 1, 5 }, { 6, 2, 7, 3 }, { 1, 5, 0, 4 }, { 7, 3, 6, 2 } };
 	const byte		*in = page->pixels;
 	unsigned short	*out = page->packed;
@@ -986,15 +1036,16 @@ static void R_FinishPage( page_t *page ) {
 			const byte *pixel = in;
 
 			for ( y = 0 ; y < size ; y++ ) {
-				const byte *table[4];
+				const byte *table[4], *green[4];
 
 				for ( i = 0 ; i < 4 ; i++ ) {
 					table[i] = fiveBits[dither[y & 3][i]];
+					green[i] = fiveBits[7 - dither[y & 3][i]];
 				}
 				for ( x = 0 ; x < size ; x++, pixel += 4 ) {
 					const byte *five = table[x & 3];
 
-					*out++ = (unsigned short)( five[pixel[0]] << 11 | five[pixel[1]] << 6 | five[pixel[2]] << 1 | 1 );
+					*out++ = (unsigned short)( five[pixel[0]] << 11 | green[x & 3][pixel[1]] << 6 | five[pixel[2]] << 1 | 1 );
 				}
 			}
 		}
@@ -1038,11 +1089,12 @@ static void R_UseArea( const area_t *area, shader_t *shader ) {
 		for ( j = 0 ; j < 2 ; j++ ) {
 			st[j] = ( lm[j] * LUXELS * area->scale[j] + area->offset[j] + ( j ? area->y : area->x ) ) / pageSize;
 		}
+		Com_Memcpy( mesh.color + i * mesh.stride * sizeof( float ), area->color, 4 );
 	}
 	area->surf->shader = shader;
 }
 
-static const area_t	*jobAreas;
+static area_t		*jobAreas;
 static int			jobNumAreas;
 static page_t		*jobPage;		// for the other processor
 
@@ -1053,6 +1105,11 @@ static void R_BakePage( page_t *page ) {
 	for ( i = 0 ; i < jobNumAreas ; i++ ) {
 		if ( jobAreas[i].page == page->num ) {
 			R_BakeArea( &jobAreas[i], page );
+			if ( page->packed ) {
+				R_StretchArea( &jobAreas[i], page );
+			} else {
+				Com_Memset( jobAreas[i].color, 255, 4 );
+			}
 		}
 	}
 	R_FinishPage( page );
