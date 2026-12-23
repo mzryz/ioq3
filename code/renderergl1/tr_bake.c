@@ -50,11 +50,24 @@ or (at your option) any later version.
 #define NEARBY			300		// how many areas to try for the gaps in a page
 #define ALIGN			4
 #define LUXELS			128		// size of a lightmap
+#define MAX_LINE		2048	// size of a texture
+
+// Three colours in one 64-bit number, 21 bits apart, so that one multiplication
+// does all of them
+typedef unsigned long long	rgb_t;
+
+#define RGB_SHIFT		21
+#define PACK_RGB( c )	( (rgb_t)(c)[0] << ( 2 * RGB_SHIFT ) | (rgb_t)(c)[1] << RGB_SHIFT | (rgb_t)(c)[2] )
+#define EACH( x )		( (rgb_t)(x) << ( 2 * RGB_SHIFT ) | (rgb_t)(x) << RGB_SHIFT | (rgb_t)(x) )
+// between two, with 8 more bits.  It's right even where b is less than a
+#define BLEND( a, b, f )	( ( (a) << 8 ) + ( (b) - (a) ) * (rgb_t)(f) )
+#define ROUND_RGB( x )	( ( ( (x) + EACH( 128 ) ) >> 8 ) & EACH( 255 ) )
 
 typedef struct {
 	const image_t	*image;
 	int				width, height;
 	byte			*data;
+	rgb_t			*texels;	// the same, but only if they're needed
 } source_t;
 
 typedef struct {
@@ -79,6 +92,15 @@ typedef struct {
 	int			width, height;	// including gutters
 	int			page, x, y;
 } area_t;
+
+// what one processor needs to make a page
+typedef struct {
+	int				num, msec;
+	byte			*pixels;		// 4 bytes each, with the smaller versions after it
+	unsigned short	*packed;		// NULL for 32-bit textures
+	int				*map, *empty;	// for bent textures
+	byte			*filled;
+} page_t;
 
 // the parts of the different kinds of surfaces that matter here
 typedef struct {
@@ -156,7 +178,7 @@ static source_t *R_GetSource( const image_t *image ) {
 			return &sources[i];
 		}
 	}
-	if ( numSources == maxSources ) {
+	if ( numSources == maxSources || image->uploadWidth > MAX_LINE || image->uploadHeight > MAX_LINE ) {
 		return NULL;
 	}
 	source = &sources[numSources];
@@ -169,6 +191,15 @@ static source_t *R_GetSource( const image_t *image ) {
 	GL_Bind( (image_t *)image );
 	glGetTexImage( GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, source->data );
 	return source;
+}
+
+static void R_PackSource( source_t *source ) {
+	int i, count = source->width * source->height;
+
+	source->texels = R_BakeAlloc( count * sizeof( *source->texels ) );
+	for ( i = 0 ; i < count ; i++ ) {
+		source->texels[i] = PACK_RGB( source->data + i * 4 );
+	}
 }
 
 /*
@@ -617,22 +648,29 @@ static int R_PackAreas( area_t *areas, int numAreas, int maxPages, int *numPages
 	return done;
 }
 
+static ID_INLINE int R_Floor( float f ) {
+	int i = (int)f;
+
+	return i - ( i > f );
+}
+
 /*
 ================
 R_MapTexels
 
-For surfaces whose texture is bent: finds the texel for each point of the area
+For surfaces whose texture is bent: finds the texel for each point of the area,
+in 24.8 fixed point
 ================
 */
-static void R_MapTexels( const area_t *area, float *map, byte *filled ) {
+static void R_MapTexels( const area_t *area, int *map, byte *filled, int *empty ) {
 	mesh_t	mesh;
-	int		i, k, x, y, pass;
+	int		i, k, x, y, pass, numEmpty = 0;
 	int		w = area->width, h = area->height;
 
 	R_GetMesh( area->surf, &mesh );
 	Com_Memset( filled, 0, w * h );
 	for ( i = 0 ; i + 2 < mesh.numIndexes ; i += 3 ) {
-		float	p[3][2], s[3][2], d;
+		float	p[3][2], s[3][2], d, step1, step2;
 		int		x0 = w, x1 = -1, y0 = h, y1 = -1;
 
 		for ( k = 0 ; k < 3 ; k++ ) {
@@ -640,8 +678,8 @@ static void R_MapTexels( const area_t *area, float *map, byte *filled ) {
 
 			p[k][0] = mesh.lm[v] * LUXELS * area->scale[0] + area->offset[0];
 			p[k][1] = mesh.lm[v + 1] * LUXELS * area->scale[1] + area->offset[1];
-			s[k][0] = mesh.st[v] * area->base->width;
-			s[k][1] = mesh.st[v + 1] * area->base->height;
+			s[k][0] = ( mesh.st[v] * area->base->width - 0.5f ) * 256;
+			s[k][1] = ( mesh.st[v + 1] * area->base->height - 0.5f ) * 256;
 			x0 = MIN( x0, (int)p[k][0] - 1 );
 			x1 = MAX( x1, (int)p[k][0] + 1 );
 			y0 = MIN( y0, (int)p[k][1] - 1 );
@@ -651,48 +689,66 @@ static void R_MapTexels( const area_t *area, float *map, byte *filled ) {
 		if ( fabs( d ) < 1e-3f ) {
 			continue;
 		}
+		d = 1 / d;
+		step1 = ( p[2][1] - p[0][1] ) * d;
+		step2 = ( p[0][1] - p[1][1] ) * d;
+		for ( k = 1 ; k < 3 ; k++ ) {
+			s[k][0] -= s[0][0];
+			s[k][1] -= s[0][1];
+		}
 		x0 = MAX( x0, 0 );
 		y0 = MAX( y0, 0 );
 		x1 = MIN( x1, w - 1 );
 		y1 = MIN( y1, h - 1 );
 		for ( y = y0 ; y <= y1 ; y++ ) {
+			float	py = y + 0.5f - p[0][1];
+			float	row1 = -py * ( p[2][0] - p[0][0] ) * d, row2 = py * ( p[1][0] - p[0][0] ) * d;
+
 			for ( x = x0 ; x <= x1 ; x++ ) {
-				float	px = x + 0.5f - p[0][0], py = y + 0.5f - p[0][1];
-				float	b1 = ( px * ( p[2][1] - p[0][1] ) - py * ( p[2][0] - p[0][0] ) ) / d;
-				float	b2 = ( py * ( p[1][0] - p[0][0] ) - px * ( p[1][1] - p[0][1] ) ) / d;
+				float	px = x + 0.5f - p[0][0];
+				float	b1 = row1 + px * step1, b2 = row2 + px * step2;
 
 				if ( b1 < -0.001f || b2 < -0.001f || b1 + b2 > 1.001f ) {
 					continue;
 				}
 				k = y * w + x;
-				map[k * 2] = s[0][0] + b1 * ( s[1][0] - s[0][0] ) + b2 * ( s[2][0] - s[0][0] );
-				map[k * 2 + 1] = s[0][1] + b1 * ( s[1][1] - s[0][1] ) + b2 * ( s[2][1] - s[0][1] );
+				map[k * 2] = R_Floor( s[0][0] + b1 * s[1][0] + b2 * s[2][0] );
+				map[k * 2 + 1] = R_Floor( s[0][1] + b1 * s[1][1] + b2 * s[2][1] );
 				filled[k] = 1;
 			}
 		}
 	}
 
 	// spread the edges outwards
-	for ( pass = 1 ; pass <= GUTTER + ALIGN + 1 ; pass++ ) {
-		static const int dx[4] = { -1, 1, 0, 0 }, dy[4] = { 0, 0, -1, 1 };
-
-		for ( y = 0 ; y < h ; y++ ) {
-			for ( x = 0 ; x < w ; x++ ) {
-				if ( filled[y * w + x] ) {
-					continue;
-				}
-				for ( k = 0 ; k < 4 ; k++ ) {
-					int nx = x + dx[k], ny = y + dy[k], n = ny * w + nx;
-
-					if ( nx >= 0 && nx < w && ny >= 0 && ny < h && filled[n] && filled[n] <= pass ) {
-						map[( y * w + x ) * 2] = map[n * 2];
-						map[( y * w + x ) * 2 + 1] = map[n * 2 + 1];
-						filled[y * w + x] = pass + 1;
-						break;
-					}
-				}
-			}
+	for ( i = 0 ; i < w * h ; i++ ) {
+		if ( !filled[i] ) {
+			empty[numEmpty++] = i;
 		}
+	}
+	for ( pass = 1 ; pass <= GUTTER + ALIGN + 1 && numEmpty ; pass++ ) {
+		int left = 0;
+
+		for ( i = 0 ; i < numEmpty ; i++ ) {
+			int	at = empty[i], n;
+
+			x = at % w;
+			if ( x > 0 && filled[at - 1] && filled[at - 1] <= pass ) {
+				n = at - 1;
+			} else if ( x < w - 1 && filled[at + 1] && filled[at + 1] <= pass ) {
+				n = at + 1;
+			} else if ( at >= w && filled[at - w] && filled[at - w] <= pass ) {
+				n = at - w;
+			} else if ( at < w * ( h - 1 ) && filled[at + w] && filled[at + w] <= pass ) {
+				n = at + w;
+			} else {
+				empty[left++] = at;
+				continue;
+			}
+			map[at * 2] = map[n * 2];
+			map[at * 2 + 1] = map[n * 2 + 1];
+			filled[at] = pass + 1;
+		}
+		numEmpty = left;
 	}
 }
 
@@ -700,14 +756,15 @@ static void R_MapTexels( const area_t *area, float *map, byte *filled ) {
 ================
 R_LightRow
 
-One row of the lightmap, scaled up the way that OpenGL would.  8.8 fixed point.
+One row of the lightmap, scaled up the way that OpenGL would.  Each colour has 13
+extra bits.
 ================
 */
-static void R_LightRow( const area_t *area, int y, int *out ) {
+static void R_LightRow( const area_t *area, int y, rgb_t *out ) {
 	const byte	*rows[2];
-	int			row[LUXELS][3];
+	rgb_t		row[LUXELS + 1];
 	float		v, step;
-	int			i, k, y0, fy, u = 0, du, lo, hi;
+	int			i, y0, fy, u = 0, du, lo, hi, last;
 
 	v = ( y + 0.5f - area->offset[1] ) / area->scale[1];
 	v = Com_Clamp( area->minLuxel[1], area->maxLuxel[1], v ) - 0.5f;
@@ -716,18 +773,23 @@ static void R_LightRow( const area_t *area, int y, int *out ) {
 	fy = (int)( ( v - y0 ) * 256 );
 	rows[0] = area->light->data + y0 * LUXELS * 4;
 	rows[1] = area->light->data + MIN( y0 + 1, LUXELS - 1 ) * LUXELS * 4;
-	for ( i = 0 ; i < LUXELS ; i++ ) {
-		for ( k = 0 ; k < 3 ; k++ ) {
-			row[i][k] = rows[0][i * 4 + k] * ( 256 - fy ) + rows[1][i * 4 + k] * fy;
-		}
-	}
 
 	step = 65536.0f / area->scale[0];
 	du = (int)step;
 	lo = (int)( Com_Clamp( 0, LUXELS - 1, area->minLuxel[0] - 0.5f ) * 65536 );
 	hi = (int)( Com_Clamp( 0, LUXELS - 1, area->maxLuxel[0] - 0.5f ) * 65536 );
-	for ( i = 0 ; i < area->width ; i++, out += 3 ) {
-		int x0, x1, fx;
+
+	// only the part that this surface uses
+	last = MIN( ( hi >> 16 ) + 1, LUXELS - 1 );
+	for ( i = lo >> 16 ; i <= last ; i++ ) {
+		rgb_t a = PACK_RGB( rows[0] + i * 4 ), b = PACK_RGB( rows[1] + i * 4 );
+
+		row[i] = ( BLEND( a, b, fy ) >> 3 ) & EACH( 0x1fff );
+	}
+	row[last + 1] = row[last];
+
+	for ( i = 0 ; i < area->width ; i++ ) {
+		int x0, fx;
 
 		// start afresh now and then, so that rounding doesn't add up
 		if ( !( i & 63 ) ) {
@@ -738,60 +800,118 @@ static void R_LightRow( const area_t *area, int y, int *out ) {
 		x0 = u < lo ? lo : u > hi ? hi : u;
 		fx = ( x0 >> 8 ) & 255;
 		x0 >>= 16;
-		x1 = x0 < LUXELS - 1 ? x0 + 1 : x0;
-		for ( k = 0 ; k < 3 ; k++ ) {
-			out[k] = ( row[x0][k] * ( 256 - fx ) + row[x1][k] * fx ) >> 8;
-		}
+		out[i] = BLEND( row[x0], row[x0 + 1], fx );
 	}
 }
 
-// a texel times the light, which has 8 extra bits, without dividing by 255 * 256
+// a colour times the light, which has 8 extra bits here, without dividing by 255 * 256
 #define LIT( texel, light )	( ( (unsigned)( ( texel ) * ( light ) ) * 257u + 0x800000u ) >> 24 )
+#define LIGHT_R( l )		( (unsigned)( (l) >> ( 2 * RGB_SHIFT + 5 ) ) & 0xffff )
+#define LIGHT_G( l )		( (unsigned)( (l) >> ( RGB_SHIFT + 5 ) ) & 0xffff )
+#define LIGHT_B( l )		( (unsigned)( (l) >> 5 ) & 0xffff )
+
+static ID_INLINE void R_LitTexel( byte *out, rgb_t c, rgb_t l ) {
+	out[0] = LIT( (unsigned)( c >> ( 2 * RGB_SHIFT ) ) & 255, LIGHT_R( l ) );
+	out[1] = LIT( (unsigned)( c >> RGB_SHIFT ) & 255, LIGHT_G( l ) );
+	out[2] = LIT( (unsigned)c & 255, LIGHT_B( l ) );
+	out[3] = 255;
+}
+
+/*
+================
+R_BlendRow
+
+For a row that follows s or t exactly, so that it stays between the same two lines
+of texels.  Those are blended first, and only once if the texture repeats.
+================
+*/
+static void R_BlendRow( const rgb_t *line0, const rgb_t *line1, int stride, int mask, int across,
+		int fixed, int step, int width, const rgb_t *light, byte *out ) {
+	rgb_t	line[MAX_LINE];
+	int		first = fixed >> 12, last = ( fixed + step * ( width - 1 ) ) >> 12, i, count;
+
+	if ( first > last ) {
+		i = first;
+		first = last;
+		last = i;
+	}
+	count = MIN( last + 2 - first, mask + 1 );
+	for ( i = first ; i < first + count ; i++ ) {
+		int		k = i & mask;
+		rgb_t	c = BLEND( line0[k * stride], line1[k * stride], across );
+
+		line[k] = ROUND_RGB( c );
+	}
+	for ( i = 0 ; i < width ; i++, fixed += step, out += 4 ) {
+		int		k = fixed >> 12, f = ( fixed >> 4 ) & 255;
+		rgb_t	c = BLEND( line[k & mask], line[( k + 1 ) & mask], f );
+
+		R_LitTexel( out, ROUND_RGB( c ), light[i] );
+	}
+}
 
 /*
 ================
 R_BakeArea
 ================
 */
-static void R_BakeArea( const area_t *area, byte *page, float *map, byte *filled ) {
+static void R_BakeArea( const area_t *area, page_t *page ) {
 	const byte	*data = area->base->data;
 	const int	*texels = (const int *)data;
+	const rgb_t	*packed = area->base->texels;
 	int			maskS = area->base->width - 1, maskT = area->base->height - 1;
 	int			width = area->base->width;
-	int			light[MAX_PAGE_SIZE * 3];
-	int			x, y, k;
+	rgb_t		light[MAX_PAGE_SIZE];
+	int			x, y;
 
 	if ( !area->affine ) {
-		R_MapTexels( area, map, filled );
+		R_MapTexels( area, page->map, page->filled, page->empty );
 	}
 	for ( y = 0 ; y < area->height ; y++ ) {
-		byte	*out = page + ( ( area->y + y ) * pageSize + area->x ) * 4;
-		int		*l = light;
-		float	s = 0, t = 0, ds = 0, dt = 0;
+		byte	*out = page->pixels + ( ( area->y + y ) * pageSize + area->x ) * 4;
+		float	s, t, ds, dt, u, v;
 		int		fixS, fixT, stepS, stepT;
 
 		R_LightRow( area, y, light );
-		if ( area->affine ) {
-			float v = ( y + 0.5f - area->offset[1] ) / area->scale[1];
-			float u = ( 0.5f - area->offset[0] ) / area->scale[0];
+		if ( !area->affine ) {
+			const int	*map = page->map + y * area->width * 2;
+			const byte	*filled = page->filled + y * area->width;
 
-			s = area->m[0][0] * u + area->m[0][1] * v + area->c[0];
-			t = area->m[1][0] * u + area->m[1][1] * v + area->c[1];
-			ds = area->m[0][0] / area->scale[0];
-			dt = area->m[1][0] / area->scale[0];
+			for ( x = 0 ; x < area->width ; x++, out += 4, map += 2 ) {
+				if ( filled[x] ) {
+					int			is = map[0] >> 8, it = map[1] >> 8, fs = map[0] & 255;
+					const rgb_t	*row0 = packed + ( it & maskT ) * width, *row1 = packed + ( ( it + 1 ) & maskT ) * width;
+					rgb_t		c0 = BLEND( row0[is & maskS], row0[( is + 1 ) & maskS], fs );
+					rgb_t		c1 = BLEND( row1[is & maskS], row1[( is + 1 ) & maskS], fs );
+
+					c0 = ROUND_RGB( c0 );
+					c1 = ROUND_RGB( c1 );
+					c0 = BLEND( c0, c1, map[1] & 255 );
+					R_LitTexel( out, ROUND_RGB( c0 ), light[x] );
+				}
+			}
+			continue;
 		}
+
+		v = ( y + 0.5f - area->offset[1] ) / area->scale[1];
+		u = ( 0.5f - area->offset[0] ) / area->scale[0];
+		s = area->m[0][0] * u + area->m[0][1] * v + area->c[0];
+		t = area->m[1][0] * u + area->m[1][1] * v + area->c[1];
+		ds = area->m[0][0] / area->scale[0];
+		dt = area->m[1][0] / area->scale[0];
 
 		if ( area->aligned ) {
 			// each step is a whole texel, along s or t
 			int is = (int)floor( s ), it = (int)floor( t );
-			int stepS = ds > 0.5f ? 1 : ds < -0.5f ? -1 : 0, stepT = dt > 0.5f ? 1 : dt < -0.5f ? -1 : 0;
 
-			for ( x = 0 ; x < area->width ; x++, out += 4, l += 3, is += stepS, it += stepT ) {
+			stepS = ds > 0.5f ? 1 : ds < -0.5f ? -1 : 0;
+			stepT = dt > 0.5f ? 1 : dt < -0.5f ? -1 : 0;
+			for ( x = 0 ; x < area->width ; x++, out += 4, is += stepS, it += stepT ) {
 				const byte *in = (const byte *)&texels[( it & maskT ) * width + ( is & maskS )];
 
-				out[0] = LIT( in[0], l[0] );
-				out[1] = LIT( in[1], l[1] );
-				out[2] = LIT( in[2], l[2] );
+				out[0] = LIT( in[0], LIGHT_R( light[x] ) );
+				out[1] = LIT( in[1], LIGHT_G( light[x] ) );
+				out[2] = LIT( in[2], LIGHT_B( light[x] ) );
 				out[3] = 255;
 			}
 			continue;
@@ -801,86 +921,99 @@ static void R_BakeArea( const area_t *area, byte *page, float *map, byte *filled
 		fixT = (int)floor( ( t - 0.5f ) * 4096 );
 		stepS = (int)floor( ds * 4096 + 0.5f );
 		stepT = (int)floor( dt * 4096 + 0.5f );
-		for ( x = 0 ; x < area->width ; x++, out += 4, l += 3 ) {
-			const byte	*in[4];
-			int			fs, ft, is, it, wt[4];
+		if ( !stepT ) {
+			R_BlendRow( packed + ( ( fixT >> 12 ) & maskT ) * width, packed + ( ( ( fixT >> 12 ) + 1 ) & maskT ) * width,
+				1, maskS, ( fixT >> 4 ) & 255, fixS, stepS, area->width, light, out );
+			continue;
+		}
+		if ( !stepS ) {
+			R_BlendRow( packed + ( ( fixS >> 12 ) & maskS ), packed + ( ( ( fixS >> 12 ) + 1 ) & maskS ),
+				width, maskT, ( fixS >> 4 ) & 255, fixT, stepT, area->width, light, out );
+			continue;
+		}
+		for ( x = 0 ; x < area->width ; x++, out += 4, fixS += stepS, fixT += stepT ) {
+			int			is = fixS >> 12, it = fixT >> 12, fs = ( fixS >> 4 ) & 255;
+			const rgb_t	*row0 = packed + ( it & maskT ) * width, *row1 = packed + ( ( it + 1 ) & maskT ) * width;
+			rgb_t		c0 = BLEND( row0[is & maskS], row0[( is + 1 ) & maskS], fs );
+			rgb_t		c1 = BLEND( row1[is & maskS], row1[( is + 1 ) & maskS], fs );
 
-			if ( area->affine ) {
-				is = ( fixS + stepS * x ) >> 4;
-				it = ( fixT + stepT * x ) >> 4;
-			} else {
-				k = y * area->width + x;
-				if ( !filled[k] ) {
-					continue;
-				}
-				is = (int)floor( ( map[k * 2] - 0.5f ) * 256 );
-				it = (int)floor( ( map[k * 2 + 1] - 0.5f ) * 256 );
-			}
-			fs = is & 255;
-			ft = it & 255;
-			is >>= 8;
-			it >>= 8;
-			in[0] = data + ( ( it & maskT ) * width + ( is & maskS ) ) * 4;
-			in[1] = data + ( ( it & maskT ) * width + ( ( is + 1 ) & maskS ) ) * 4;
-			in[2] = data + ( ( ( it + 1 ) & maskT ) * width + ( is & maskS ) ) * 4;
-			in[3] = data + ( ( ( it + 1 ) & maskT ) * width + ( ( is + 1 ) & maskS ) ) * 4;
-			wt[0] = ( 256 - fs ) * ( 256 - ft );
-			wt[1] = fs * ( 256 - ft );
-			wt[2] = ( 256 - fs ) * ft;
-			wt[3] = fs * ft;
-			for ( k = 0 ; k < 3 ; k++ ) {
-				int c = ( in[0][k] * wt[0] + in[1][k] * wt[1] + in[2][k] * wt[2] + in[3][k] * wt[3] + 32768 ) >> 16;
-
-				out[k] = LIT( c, l[k] );
-			}
-			out[3] = 255;
+			c0 = ROUND_RGB( c0 );
+			c1 = ROUND_RGB( c1 );
+			c0 = BLEND( c0, c1, ( fixT >> 4 ) & 255 );
+			R_LitTexel( out, ROUND_RGB( c0 ), light[x] );
 		}
 	}
 }
 
+// 0-255 to 0-31, for each of 8 amounts of dither
+static byte	fiveBits[8][256];
+
 /*
 ================
-R_UploadPage
+R_FinishPage
+
+Makes the smaller versions, and turns them all into 16 bits.  They end up one after
+another.
 ================
 */
-static void R_UploadPage( byte *page, unsigned short *packed, qboolean deep ) {
+static void R_FinishPage( page_t *page ) {
 	// spreads what 5 bits can't show over neighbouring pixels
 	static const byte dither[4][4] = { { 0, 4, 1, 5 }, { 6, 2, 7, 3 }, { 1, 5, 0, 4 }, { 7, 3, 6, 2 } };
-	int		level, size, x, y, k;
+	const byte		*in = page->pixels;
+	unsigned short	*out = page->packed;
+	int				level, size, x, y, i;
 
 	for ( level = 0, size = pageSize ; level <= MAX_LEVEL ; level++, size >>= 1 ) {
 		if ( level ) {
-			const byte	*in = page;
-			byte		*out = page;
-			int			row = size * 2 * 4;
+			const unsigned	*from = (const unsigned *)in;
+			unsigned		*to = (unsigned *)( in + size * size * 4 * 4 );
+			int				row = size * 2;
 
-			for ( y = 0 ; y < size ; y++, in += row ) {
-				for ( x = 0 ; x < size ; x++, in += 8, out += 4 ) {
-					for ( k = 0 ; k < 3 ; k++ ) {
-						out[k] = ( in[k] + in[k + 4] + in[k + row] + in[k + row + 4] + 2 ) >> 2;
-					}
+			in = (const byte *)to;
+			for ( y = 0 ; y < size ; y++, from += row ) {
+				for ( x = 0 ; x < size ; x++, from += 2 ) {
+					unsigned a = from[0], b = from[1], c = from[row], d = from[row + 1];
+					// two of the four bytes at a time
+					unsigned even = ( a & 0xff00ff ) + ( b & 0xff00ff ) + ( c & 0xff00ff ) + ( d & 0xff00ff ) + 0x20002;
+					unsigned odd = ( ( a >> 8 ) & 0xff00ff ) + ( ( b >> 8 ) & 0xff00ff ) +
+						( ( c >> 8 ) & 0xff00ff ) + ( ( d >> 8 ) & 0xff00ff ) + 0x20002;
+
+					*to++ = ( ( even >> 2 ) & 0xff00ff ) | ( ( odd << 6 ) & 0xff00ff00 );
 				}
 			}
 		}
-		if ( deep ) {
-			qglTexImage2D( GL_TEXTURE_2D, level, GL_RGB8, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, page );
-		} else {
-			const byte		*in = page;
-			unsigned short	*out = packed;
+		if ( out ) {
+			const byte *pixel = in;
 
 			for ( y = 0 ; y < size ; y++ ) {
-				for ( x = 0 ; x < size ; x++, in += 4 ) {
-					int d = dither[y & 3][x & 3];
-					// 0-255 to 0-31, in eighths
-					int r = ( ( in[0] * 249 + 128 ) / 256 + d ) >> 3;
-					int g = ( ( in[1] * 249 + 128 ) / 256 + d ) >> 3;
-					int b = ( ( in[2] * 249 + 128 ) / 256 + d ) >> 3;
+				const byte *table[4];
 
-					*out++ = (unsigned short)( r << 11 | g << 6 | b << 1 | 1 );
+				for ( i = 0 ; i < 4 ; i++ ) {
+					table[i] = fiveBits[dither[y & 3][i]];
+				}
+				for ( x = 0 ; x < size ; x++, pixel += 4 ) {
+					const byte *five = table[x & 3];
+
+					*out++ = (unsigned short)( five[pixel[0]] << 11 | five[pixel[1]] << 6 | five[pixel[2]] << 1 | 1 );
 				}
 			}
+		}
+	}
+}
+
+static void R_UploadPage( const page_t *page ) {
+	const byte				*pixels = page->pixels;
+	const unsigned short	*packed = page->packed;
+	int						level, size;
+
+	for ( level = 0, size = pageSize ; level <= MAX_LEVEL ; level++, size >>= 1 ) {
+		if ( packed ) {
 			qglTexImage2D( GL_TEXTURE_2D, level, GL_RGB5_A1, size, size, 0, GL_RGBA,
 				GL_UNSIGNED_SHORT_5_5_5_1, packed );
+			packed += size * size;
+		} else {
+			qglTexImage2D( GL_TEXTURE_2D, level, GL_RGB8, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels );
+			pixels += size * size * 4;
 		}
 	}
 	qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, MAX_LEVEL );
@@ -909,34 +1042,117 @@ static void R_UseArea( const area_t *area, shader_t *shader ) {
 	area->surf->shader = shader;
 }
 
-// One processor fills a page while the other uploads the one before
-static struct {
-	const area_t	*areas;
-	int				numAreas, page;
-	byte			*out;
-	float			*map;
-	byte			*filled;
-} job;
+static const area_t	*jobAreas;
+static int			jobNumAreas;
+static page_t		*jobPage;		// for the other processor
 
-static void R_BakePage( void ) {
-	int i;
+static void R_BakePage( page_t *page ) {
+	int i, start = ri.Milliseconds();
 
-	Com_Memset( job.out, 0, pageSize * pageSize * 4 );
-	for ( i = 0 ; i < job.numAreas ; i++ ) {
-		if ( job.areas[i].page == job.page ) {
-			R_BakeArea( &job.areas[i], job.out, job.map, job.filled );
+	Com_Memset( page->pixels, 0, pageSize * pageSize * 4 );
+	for ( i = 0 ; i < jobNumAreas ; i++ ) {
+		if ( jobAreas[i].page == page->num ) {
+			R_BakeArea( &jobAreas[i], page );
 		}
 	}
+	R_FinishPage( page );
+	page->msec = ri.Milliseconds() - start;
 }
 
-static void R_StartPage( worker_t *worker, int page, byte *out ) {
-	job.page = page;
-	job.out = out;
-	if ( worker ) {
-		Worker_Run( worker );
-	} else {
-		R_BakePage();
+static void R_BakeJob( void ) {
+	R_BakePage( jobPage );
+}
+
+static void R_AllocPage( page_t *page, qboolean deep ) {
+	int texels = pageSize * pageSize;
+
+	page->pixels = R_BakeAlloc( texels * 4 + texels * 4 / 2 );		// with the smaller versions
+	page->packed = deep ? NULL : R_BakeAlloc( texels * 2 + texels );
+	page->map = R_BakeAlloc( texels * 2 * sizeof( *page->map ) );
+	page->empty = R_BakeAlloc( texels * sizeof( *page->empty ) );
+	page->filled = R_BakeAlloc( texels );
+}
+
+static void R_FreePage( page_t *page ) {
+	free( page->pixels );
+	free( page->packed );
+	free( page->map );
+	free( page->empty );
+	free( page->filled );
+}
+
+/*
+================
+R_MakePages
+
+The other processor makes the even pages.  This one uploads, and makes the odd ones
+in the time that's left.
+================
+*/
+static int R_MakePages( area_t *areas, int numAreas, int numPages, qboolean deep ) {
+	static byte	blank[4] = { 0, 0, 0, 255 };
+	page_t		pages[4];
+	worker_t	*worker;
+	GLint		bits = 0;
+	int			i, p, k, start, baking = 0, uploading = 0, waiting = 0;
+
+	for ( i = 0 ; i < 256 ; i++ ) {
+		for ( k = 0 ; k < 8 ; k++ ) {
+			fiveBits[k][i] = ( ( i * 249 + 128 ) / 256 + k ) >> 3;
+		}
 	}
+	for ( i = 0 ; i < 4 ; i++ ) {
+		R_AllocPage( &pages[i], deep );
+	}
+	jobAreas = areas;
+	jobNumAreas = numAreas;
+	worker = numPages > 1 ? Worker_Create( "Baking", R_BakeJob ) : NULL;
+
+	for ( p = -2 ; p < numPages ; p += 2 ) {
+		// the next two
+		page_t *even = &pages[( p + 2 ) & 3], *odd = &pages[( p + 3 ) & 3];
+
+		even->num = p + 2;
+		odd->num = p + 3;
+		if ( even->num < numPages ) {
+			jobPage = even;
+			if ( worker ) {
+				Worker_Run( worker );
+			} else {
+				R_BakeJob();
+			}
+		}
+		start = ri.Milliseconds();
+		for ( i = MAX( p, 0 ) ; i < p + 2 && i < numPages ; i++ ) {
+			image_t *image = R_CreateImage( va( "*baked%d", i ), blank, 1, 1, IMGTYPE_COLORALPHA,
+				IMGFLAG_MIPMAP | IMGFLAG_NOLIGHTSCALE | IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, 0 );
+
+			GL_Bind( image );
+			R_UploadPage( &pages[i & 3] );
+			image->width = image->height = image->uploadWidth = image->uploadHeight = pageSize;
+			image->internalFormat = deep ? GL_RGB8 : GL_RGB5_A1;
+			glGetTexLevelParameteriv( GL_TEXTURE_2D, 0, GL_TEXTURE_RED_SIZE, &bits );
+			bakedImages[i] = image;
+		}
+		uploading += ri.Milliseconds() - start;
+		if ( odd->num < numPages ) {
+			R_BakePage( odd );
+			baking += odd->msec;
+		}
+		start = ri.Milliseconds();
+		Worker_Wait( worker );
+		waiting += ri.Milliseconds() - start;
+		if ( even->num < numPages ) {
+			baking += even->msec;
+		}
+	}
+	Worker_Destroy( worker );
+	for ( i = 0 ; i < 4 ; i++ ) {
+		R_FreePage( &pages[i] );
+	}
+	ri.Printf( PRINT_ALL, "...making them took %.1f seconds between the processors, uploading %.1f, waiting %.1f\n",
+		baking * 0.001f, uploading * 0.001f, waiting * 0.001f );
+	return bits;
 }
 
 /*
@@ -946,15 +1162,13 @@ R_BakeLight
 */
 void R_BakeLight( world_t *world ) {
 	area_t			*areas;
-	byte			*pages[2];
-	worker_t		*worker;
-	unsigned short	*packed;
-	GLint			bits = 0;
-	int				numAreas = 0, numPages = 0, i, p, start, prepared, baked;
+	int				bits;
+	int				numAreas = 0, numPages = 0, i, start, prepared, baked;
 	int				maxPages, pageBytes, want, kept;
 	double			total = 0, needed = 0, worldAll = 0, worldBaked = 0, detailAll = 0, space;
-	float			finest = 0, fill;
-	int				reduced = 0;
+	float			finest = 0, fill, high;
+	double			most;
+	int				reduced = 0, tries = 0;
 	qboolean		deep = r_bakeLight->integer > 1;
 
 	R_ReportBakedPages();
@@ -1008,22 +1222,38 @@ void R_BakeLight( world_t *world ) {
 		finest = MAX( finest, areas[i].fine );
 	}
 	want = kept = numAreas;
-	needed = R_SizeAreas( areas, numAreas, finest );
+	needed = most = R_SizeAreas( areas, numAreas, finest );
+	high = finest;
 	for ( fill = 0.94f ; fill > 0.8f ; fill -= 0.03f ) {
-		// the finest limit that fits
-		float	low = 0, high = finest;
+		// find the finest limit that fits, or nearly
+		float	low = 0;
+		double	goal = fill * space, least;
 
-		if ( R_SizeAreas( areas, numAreas, finest ) > fill * space ) {
-			for ( i = 0 ; i < 10 ; i++ ) {
-				float middle = ( low + high ) * 0.5f;
+		total = needed;
+		if ( needed > goal ) {
+			total = least = R_SizeAreas( areas, numAreas, 0 );
+			for ( i = 0 ; i < 20 && least < goal * 0.99 ; i++ ) {
+				// guess from the two ends, but halve every other time: one very fine
+				// texture can make the guesses useless
+				float guess = ( i & 1 ) ? 0.5f : Com_Clamp( 0.05f, 0.95f, ( goal * 0.995 - least ) / ( most - least ) );
+				float limit = low + ( high - low ) * guess;
 
-				if ( R_SizeAreas( areas, numAreas, middle ) > fill * space ) {
-					high = middle;
+				total = R_SizeAreas( areas, numAreas, limit );
+				tries++;
+				if ( total > goal ) {
+					high = limit;
+					most = total;
 				} else {
-					low = middle;
+					low = limit;
+					least = total;
 				}
 			}
-			total = R_SizeAreas( areas, numAreas, low );
+			if ( total != least ) {
+				total = R_SizeAreas( areas, numAreas, low );
+			}
+			// if that can't be packed, the next one has to be lower
+			high = low;
+			most = total;
 		}
 		if ( total > fill * space ) {
 			break;		// not even with the least detail
@@ -1051,36 +1281,12 @@ void R_BakeLight( world_t *world ) {
 	}
 	prepared = ri.Milliseconds();
 
-	pages[0] = R_BakeAlloc( pageSize * pageSize * 4 );
-	pages[1] = R_BakeAlloc( pageSize * pageSize * 4 );
-	packed = R_BakeAlloc( pageSize * pageSize * sizeof( *packed ) );
-	job.map = R_BakeAlloc( pageSize * pageSize * 2 * sizeof( *job.map ) );
-	job.filled = R_BakeAlloc( pageSize * pageSize );
-	job.areas = areas;
-	job.numAreas = kept;
-	worker = Worker_Create( "Baking", R_BakePage );
-	if ( numPages ) {
-		R_StartPage( worker, 0, pages[0] );
-	}
-	for ( p = 0 ; p < numPages ; p++ ) {
-		static byte	blank[4] = { 0, 0, 0, 255 };
-		image_t		*image;
-
-		Worker_Wait( worker );
-		if ( p + 1 < numPages ) {
-			R_StartPage( worker, p + 1, pages[( p + 1 ) & 1] );
+	for ( i = 0 ; i < kept ; i++ ) {
+		if ( !areas[i].aligned && !areas[i].base->texels ) {
+			R_PackSource( areas[i].base );
 		}
-		image = R_CreateImage( va( "*baked%d", p ), blank, 1, 1, IMGTYPE_COLORALPHA,
-			IMGFLAG_MIPMAP | IMGFLAG_NOLIGHTSCALE | IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, 0 );
-		GL_Bind( image );
-		R_UploadPage( pages[p & 1], packed, deep );
-		image->width = image->height = image->uploadWidth = image->uploadHeight = pageSize;
-		image->internalFormat = deep ? GL_RGB8 : GL_RGB5_A1;
-		glGetTexLevelParameteriv( GL_TEXTURE_2D, 0, GL_TEXTURE_RED_SIZE, &bits );
-
-		bakedImages[p] = image;
 	}
-	Worker_Destroy( worker );
+	bits = R_MakePages( areas, kept, numPages, deep );
 	numBaked = numPages;
 	statStart = tr.frameCount + 1;		// making them counts as using them
 	for ( i = 0, baked = 0 ; i < kept ; i++ ) {
@@ -1092,14 +1298,10 @@ void R_BakeLight( world_t *world ) {
 
 	for ( i = 0 ; i < numSources ; i++ ) {
 		free( sources[i].data );
+		free( sources[i].texels );
 	}
 	free( sources );
 	free( areas );
-	free( pages[0] );
-	free( pages[1] );
-	free( packed );
-	free( job.map );
-	free( job.filled );
 	sources = NULL;
 	numSources = maxSources = 0;
 
@@ -1107,8 +1309,8 @@ void R_BakeLight( world_t *world ) {
 		baked, want + skipped[0] + skipped[1], want - kept, skipped[0], skipped[1] );
 	ri.Printf( PRINT_ALL, "...that's %.0f%% of the size of the suitable ones, all of them would take %.0f MB\n",
 		worldAll ? 100 * worldBaked / worldAll : 0, needed * pageBytes / ( (double)pageSize * pageSize * 1024 * 1024 ) );
-	ri.Printf( PRINT_ALL, "...%d have less detail, on average they all have %.0f%%\n",
-		reduced, worldBaked ? 100 * detailAll / worldBaked : 0 );
+	ri.Printf( PRINT_ALL, "...%d have less detail, on average they all have %.0f%% (after %d tries)\n",
+		reduced, worldBaked ? 100 * detailAll / worldBaked : 0, tries );
 	ri.Printf( PRINT_ALL, "...using %d textures of %dx%d, %d bits for each colour, %.0f MB, in %.1f + %.1f seconds\n", numPages,
 		pageSize, pageSize, (int)bits, numPages * (float)pageBytes / ( 1024 * 1024 ), ( prepared - start ) * 0.001f, ( ri.Milliseconds() - prepared ) * 0.001f );
 }
