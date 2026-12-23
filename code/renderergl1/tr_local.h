@@ -692,6 +692,7 @@ BRUSH MODELS
 typedef struct msurface_s {
 	int					viewCount;		// if == tr.viewCount, already added
 	struct shader_s		*shader;
+	struct shader_s		*unlitShader;	// what it was before the light was baked into it
 	int					fogIndex;
 
 	surfaceType_t		*data;			// any of srf*_t
@@ -1069,6 +1070,7 @@ extern cvar_t	*r_smoothEdges;	// hide jagged edges under smooth lines: 1 = where
 extern cvar_t	*r_smoothEdgeWidth;	// 0 = not now, for comparing
 extern cvar_t	*r_smoothCurves;	// do that for curves too
 extern cvar_t	*r_smoothModels;	// and for players, weapons and items
+extern cvar_t	*r_smoothPairs;			// one line for each edge, not one from each side
 extern cvar_t	*r_smoothMovers;	// and for doors and other parts of the map that move
 extern cvar_t	*r_smoothEdgeBlur;	// use smaller textures for them, or they get specks
 extern cvar_t	*r_bakeMegs;	// texture memory to use for that

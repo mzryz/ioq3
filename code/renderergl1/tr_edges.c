@@ -33,6 +33,7 @@ or (at your option) any later version.
 #define MAX_EDGE_VERTS	24576		// in one view
 #define MAX_EDGE_RUNS	2048
 #define EDGE_NEARER		0.998f		// keeps the lines in front of their own walls
+#define EDGE_INSET		0.5f		// where in the texture they are, in texels from the edge
 
 #ifndef GL_TEXTURE_LOD_BIAS_S_SGIX
 #define GL_TEXTURE_LOD_BIAS_S_SGIX		0x818E
@@ -49,11 +50,27 @@ typedef struct {
 	byte	color[4];
 } edgeVert_t;
 
+// Two surfaces that meet both have a line there.  Only one of them is any good: beyond
+// the edge the other surface can be nearer than the line, and that hides it.  Then the
+// other line would draw over the good one.
+typedef struct {
+	enum {
+		PAIR_NONE,			// always draw it
+		PAIR_OUTSIDE,		// the one that faces the viewer the most
+		PAIR_INSIDE,		// the one that's seen from the lowest angle
+		PAIR_FLAT			// they are in one plane, the one on the viewer's side
+	}			kind;
+	qboolean	first;		// if it doesn't matter
+	vec3_t		normal;		// or which way this one goes from the edge
+	vec3_t		otherNormal;
+} edgePair_t;
+
 struct surfaceEdges_s {
 	image_t		*image;
 	qboolean	oneSided;			// and flat, so it only shows from in front of this
 	vec3_t		normal;
 	float		dist;
+	edgePair_t	*pairs;				// one for each edge
 	int			numVerts;
 	edgeVert_t	verts[1];			// variable sized, two for each edge
 };
@@ -64,6 +81,7 @@ struct curveEdges_s {
 	image_t		*image;
 	qboolean	twoSided;
 	qboolean	joined[NUM_RIMS];	// another curve goes on smoothly there
+	qboolean	wrapsAcross, wrapsDown;	// the first and last side are the same place
 };
 
 typedef struct {
@@ -93,7 +111,8 @@ typedef struct {
 	int		next;					// with the same hash
 	int		surf;
 	int		key[6];
-	int		a, b;					// vertexes of the surface
+	int		a, b, c;				// vertexes of the surface, the last one is opposite the edge
+	qboolean	shows;
 	vec3_t	start, normal, apex;	// the triangle's other corner
 } edge_t;
 
@@ -192,6 +211,7 @@ static void R_AddEdge( edge_t *edge, int *hashes, edge_t *edges, const edgeMesh_
 	edge->surf = surf;
 	edge->a = a;
 	edge->b = b;
+	edge->c = c;
 	VectorCopy( p, edge->start );
 	VectorCopy( r, edge->apex );
 	VectorSubtract( q, p, u );
@@ -243,6 +263,61 @@ static void R_EdgeSide( const edge_t *edge, vec3_t side ) {
 
 /*
 ================
+R_ColoursDiffer
+
+For surfaces in one plane, whether it's visible where one ends
+================
+*/
+static qboolean R_ColoursDiffer( const msurface_t *surfs, const edge_t *a, const edge_t *b ) {
+	const msurface_t	*one = &surfs[a->surf], *two = &surfs[b->surf];
+
+	return r_smoothEdges->integer > 1 && one != two && ( one->unlitShader ? one->unlitShader : one->shader )
+		!= ( two->unlitShader ? two->unlitShader : two->shader );
+}
+
+/*
+================
+R_PairEdge
+
+Finds the other surface with a line in the same place
+================
+*/
+static void R_PairEdge( const msurface_t *surfs, const edge_t *edge, const edge_t *edges, int first, edgePair_t *pair ) {
+	const edge_t	*found = NULL;
+	int				i;
+
+	Com_Memset( pair, 0, sizeof( *pair ) );
+	for ( i = first ; i >= 0 ; i = edges[i].next ) {
+		const edge_t *other = &edges[i];
+
+		if ( other == edge || !other->shows || memcmp( other->key, edge->key, sizeof( edge->key ) )
+			|| surfOwners[other->surf] != surfOwners[edge->surf] ) {
+			continue;
+		}
+		if ( found ) {
+			return;		// more than two
+		}
+		found = other;
+	}
+	if ( !found || surfs[found->surf].fogIndex || surfs[found->surf].shader->cullType != CT_FRONT_SIDED ) {
+		return;			// that one isn't always drawn
+	}
+	pair->first = edge < found;
+	if ( DotProduct( edge->normal, found->normal ) > 0.999f ) {
+		pair->kind = PAIR_FLAT;
+		R_EdgeSide( edge, pair->normal );
+	} else {
+		vec3_t otherSide;
+
+		R_EdgeSide( found, otherSide );
+		pair->kind = DotProduct( otherSide, edge->normal ) > 0 ? PAIR_INSIDE : PAIR_OUTSIDE;
+		VectorCopy( edge->normal, pair->normal );
+		VectorCopy( found->normal, pair->otherNormal );
+	}
+}
+
+/*
+================
 R_EdgeShows
 
 Whether there is anything to smooth: not if another surface goes on in the same
@@ -250,7 +325,7 @@ direction, and usually not in an inside corner.  Doors and such are often made o
 with hidden sides between them, and those can be black.
 ================
 */
-static qboolean R_EdgeShows( const edge_t *edge, const edge_t *edges, int first ) {
+static qboolean R_EdgeShows( const msurface_t *surfs, const edge_t *edge, const edge_t *edges, int first ) {
 	vec3_t	side;
 	int		i, j;
 
@@ -266,6 +341,9 @@ static qboolean R_EdgeShows( const edge_t *edge, const edge_t *edges, int first 
 		}
 		facing = DotProduct( other->normal, edge->normal );
 		R_EdgeSide( other, otherSide );
+		if ( facing > 0.999f && R_ColoursDiffer( surfs, edge, other ) && DotProduct( side, otherSide ) < 0 ) {
+			continue;
+		}
 		if ( facing > 0.999f || ( facing < -0.999f && DotProduct( side, otherSide ) > 0 ) ) {
 			return qfalse;		// it goes on, or they are back to back
 		}
@@ -478,6 +556,11 @@ static void R_BuildCurveEdges( msurface_t *surfs, int numSurfs ) {
 					if ( ( i != j || k < l ) && R_RimsJoin( grids[i], k, grids[j], l ) ) {
 						grids[i]->edges->joined[k] = qtrue;
 						grids[j]->edges->joined[l] = qtrue;
+						if ( i == j && k == RIM_LEFT && l == RIM_RIGHT ) {
+							grids[i]->edges->wrapsAcross = qtrue;
+						} else if ( i == j && k == RIM_TOP && l == RIM_BOTTOM ) {
+							grids[i]->edges->wrapsDown = qtrue;
+						}
 						joins++;
 					}
 				}
@@ -491,6 +574,43 @@ static void R_BuildCurveEdges( msurface_t *surfs, int numSurfs ) {
 		ri.Printf( PRINT_ALL, "Smooth curves: %d, joined in %d places, found in %d ms\n",
 			numGrids, joins, ri.Milliseconds() - start );
 	}
+}
+
+/*
+================
+R_EdgeInset
+
+Right at the edge of a wall its texture has often started again, and there the lines would
+get the colour of the opposite side.  Finds the way to go in the texture to stay off that.
+================
+*/
+static void R_EdgeInset( const edge_t *edge, const edgeMesh_t *mesh, const image_t *image, float inset[2] ) {
+	const float	*a = (const float *)( mesh->xyz + edge->a * mesh->stride );
+	const float	*b = (const float *)( mesh->xyz + edge->b * mesh->stride );
+	const float	*sta = (const float *)( mesh->st + edge->a * mesh->stride );
+	const float	*stb = (const float *)( mesh->st + edge->b * mesh->stride );
+	const float	*stc = (const float *)( mesh->st + edge->c * mesh->stride );
+	vec3_t		along, across;
+	float		length, where, texels, scale;
+	int			i;
+
+	inset[0] = inset[1] = 0;
+	VectorSubtract( b, a, along );
+	VectorSubtract( edge->apex, a, across );
+	length = DotProduct( along, along );
+	if ( length <= 0 ) {
+		return;
+	}
+
+	// straight across, from the edge to the corner opposite it
+	where = DotProduct( across, along ) / length;
+	for ( i = 0 ; i < 2 ; i++ ) {
+		inset[i] = stc[i] - sta[i] - where * ( stb[i] - sta[i] );
+	}
+	texels = sqrt( Square( inset[0] * image->uploadWidth ) + Square( inset[1] * image->uploadHeight ) );
+	scale = texels > 2 * EDGE_INSET ? EDGE_INSET / texels : 0.5f;
+	inset[0] *= scale;
+	inset[1] *= scale;
 }
 
 /*
@@ -569,22 +689,25 @@ void R_BuildEdges( world_t *world ) {
 	}
 
 	// they are in the order of the surfaces
-	for ( i = 0 ; i < next ; i = j ) {
-		int				surf = edges[i].surf, used = 0;
-		surfaceEdges_t	*out;
+	for ( i = 0 ; i < next ; i++ ) {
+		int surf = edges[i].surf;
 
 		if ( surfOwners[surf] && i >= partLast ) {
 			partFirst = i;
 			for ( partLast = i ; partLast < next && surfOwners[edges[partLast].surf] == surfOwners[surf] ; partLast++ ) {
 			}
 		}
+		edges[i].shows = R_WantsSmoothEdges( surfs[surf].shader ) && R_EdgeShows( surfs, &edges[i], edges, heads[i] )
+			&& !( surfOwners[surf] && R_EdgeHidden( &edges[i], edges, partFirst, partLast ) );
+	}
+
+	for ( i = 0 ; i < next ; i = j ) {
+		int				surf = edges[i].surf, used = 0;
+		float			inset[2];
+		surfaceEdges_t	*out;
+
 		for ( j = i ; j < next && edges[j].surf == surf ; j++ ) {
-			if ( R_WantsSmoothEdges( surfs[surf].shader ) && R_EdgeShows( &edges[j], edges, heads[j] )
-				&& !( surfOwners[surf] && R_EdgeHidden( &edges[j], edges, partFirst, partLast ) ) ) {
-				used++;
-			} else {
-				edges[j].a = -1;
-			}
+			used += edges[j].shows;
 		}
 		if ( !used ) {
 			continue;
@@ -596,16 +719,24 @@ void R_BuildEdges( world_t *world ) {
 		out->oneSided = !mesh.normal && surfs[surf].shader->cullType == CT_FRONT_SIDED;
 		VectorCopy( mesh.flat, out->normal );
 		out->dist = DotProduct( edges[i].start, out->normal );
+		out->pairs = ri.Hunk_Alloc( used * sizeof( *out->pairs ), h_low );
 		out->numVerts = 0;
 		for ( k = i ; k < j ; k++ ) {
 			int end;
 
-			for ( end = 0 ; end < 2 && edges[k].a >= 0 ; end++ ) {
+			if ( !edges[k].shows ) {
+				continue;
+			}
+			R_PairEdge( surfs, &edges[k], edges, heads[k], &out->pairs[out->numVerts / 2] );
+			R_EdgeInset( &edges[k], &mesh, out->image, inset );
+			for ( end = 0 ; end < 2 ; end++ ) {
 				edgeVert_t	*v = &out->verts[out->numVerts++];
 				int			index = ( end ? edges[k].b : edges[k].a ) * mesh.stride;
 
 				Com_Memcpy( v->xyz, mesh.xyz + index, sizeof( v->xyz ) );
 				Com_Memcpy( v->st, mesh.st + index, sizeof( v->st ) );
+				v->st[0] += inset[0];
+				v->st[1] += inset[1];
 				Com_Memcpy( v->color, mesh.color + index, sizeof( v->color ) );
 				v->color[3] = 255;
 			}
@@ -698,6 +829,39 @@ static edgeRun_t *RB_EdgeRun( image_t *image, qboolean depthHack ) {
 
 /*
 ================
+RB_GoodLine
+
+Whether to draw this line, instead of the one of the surface on the other side
+================
+*/
+static qboolean RB_GoodLine( const edgePair_t *pair, const edgeVert_t *ends, const vec3_t viewer ) {
+	vec3_t		eye;
+	float		facing, other;
+	qboolean	lowest;
+	int			i;
+
+	if ( pair->kind == PAIR_NONE ) {
+		return qtrue;
+	}
+
+	// this has to be the same for both of them, so use the middle
+	for ( i = 0 ; i < 3 ; i++ ) {
+		eye[i] = viewer[i] - ( ends[0].xyz[i] + ends[1].xyz[i] ) * 0.5f;
+	}
+	facing = DotProduct( eye, pair->normal );
+	if ( pair->kind == PAIR_FLAT ) {
+		return facing > 0 || ( facing == 0 && pair->first );
+	}
+	other = DotProduct( eye, pair->otherNormal );
+	if ( other <= 0 ) {
+		return qtrue;
+	}
+	lowest = facing < other || ( facing == other && pair->first );
+	return pair->kind == PAIR_INSIDE ? lowest : !lowest;
+}
+
+/*
+================
 RB_AddEdges
 
 Called for each surface that is drawn, remembers its edges for later
@@ -706,6 +870,7 @@ Called for each surface that is drawn, remembers its edges for later
 void RB_AddEdges( const surfaceEdges_t *edges, int dlightBits ) {
 	qboolean	moves = backEnd.currentEntity != &tr.worldEntity;
 	edgeRun_t	*run;
+	vec3_t		viewer;
 	int			i;
 
 	// lines wouldn't have the light or the fog on them
@@ -718,22 +883,28 @@ void RB_AddEdges( const surfaceEdges_t *edges, int dlightBits ) {
 	}
 
 	// surfaces that are just turned away get here as well, OpenGL is to leave them out
-	if ( edges->oneSided ) {
-		vec3_t viewer;
-
-		RB_FindEdgeEye( viewer );
-		if ( DotProduct( viewer, edges->normal ) <= edges->dist ) {
-			return;
-		}
+	RB_FindEdgeEye( viewer );
+	if ( edges->oneSided && DotProduct( viewer, edges->normal ) <= edges->dist ) {
+		return;
 	}
 
 	run = RB_EdgeRun( edges->image, qfalse );
-	Com_Memcpy( &edgeVerts[numEdgeVerts], edges->verts, edges->numVerts * sizeof( edgeVerts[0] ) );
-	for ( i = 0 ; moves && i < edges->numVerts ; i++ ) {
-		RB_PlaceEdgeVert( edges->verts[i].xyz, edgeVerts[numEdgeVerts + i].xyz );
+	for ( i = 0 ; i < edges->numVerts ; i += 2 ) {
+		const edgeVert_t	*from = &edges->verts[i];
+		edgeVert_t			*to = &edgeVerts[numEdgeVerts];
+
+		if ( r_smoothPairs->integer && !RB_GoodLine( &edges->pairs[i / 2], from, viewer ) ) {
+			continue;
+		}
+		to[0] = from[0];
+		to[1] = from[1];
+		if ( moves ) {
+			RB_PlaceEdgeVert( from[0].xyz, to[0].xyz );
+			RB_PlaceEdgeVert( from[1].xyz, to[1].xyz );
+		}
+		numEdgeVerts += 2;
+		run->count += 2;
 	}
-	numEdgeVerts += edges->numVerts;
-	run->count += edges->numVerts;
 }
 
 /*
@@ -793,6 +964,21 @@ static int RB_CurveFacing( const vec3_t viewer, const drawVert_t *a, const drawV
 
 /*
 ================
+RB_LastFacing
+
+The same for the right and bottom of a square, for curves that wrap around
+================
+*/
+static int RB_LastFacing( const vec3_t viewer, const drawVert_t *top, const drawVert_t *bottom, const int *columns, int j ) {
+	const drawVert_t	*b = top + columns[j + 1], *c = bottom + columns[j];
+	qboolean			steep;
+	int					facing = RB_CurveFacing( viewer, b, c, bottom + columns[j + 1], &steep );
+
+	return facing ? facing : RB_CurveFacing( viewer, top + columns[j], c, b, &steep );
+}
+
+/*
+================
 RB_AddCurveEdges
 
 Called for each curve that is drawn, with the rows and columns that are used at this
@@ -822,10 +1008,16 @@ void RB_AddCurveEdges( const srfGridMesh_t *grid, const int *columns, int numCol
 #define SHOWS( facing )		( ( facing ) > 0 || ( edges->twoSided && ( facing ) ) )
 #define TURNS( one, other )	( ( one ) * ( other ) < 0 )
 
+	if ( edges->wrapsDown ) {
+		for ( j = 0 ; j < numColumns - 1 ; j++ ) {
+			above[j] = RB_LastFacing( viewer, grid->verts + rows[numRows - 2] * grid->width,
+				grid->verts + rows[numRows - 1] * grid->width, columns, j );
+		}
+	}
 	for ( i = 0 ; i < numRows - 1 ; i++ ) {
 		const drawVert_t	*top = grid->verts + rows[i] * grid->width;
 		const drawVert_t	*bottom = grid->verts + rows[i + 1] * grid->width;
-		int					left = 0;
+		int					left = edges->wrapsAcross ? RB_LastFacing( viewer, top, bottom, columns, numColumns - 2 ) : 0;
 
 		for ( j = 0 ; j < numColumns - 1 ; j++ ) {
 			const drawVert_t	*a = top + columns[j], *b = top + columns[j + 1];
@@ -846,16 +1038,16 @@ void RB_AddCurveEdges( const srfGridMesh_t *grid, const int *columns, int numCol
 				steep[1] = steep[0];
 			}
 
-			if ( i ? TURNS( above[j], first ) : SHOWS( first ) && ( steep[0] || !edges->joined[RIM_TOP] ) ) {
+			if ( i || edges->wrapsDown ? TURNS( above[j], first ) : SHOWS( first ) && ( steep[0] || !edges->joined[RIM_TOP] ) ) {
 				RB_AddCurveLine( run, a, b );
 			}
-			if ( j ? TURNS( left, first ) : SHOWS( first ) && ( steep[0] || !edges->joined[RIM_LEFT] ) ) {
+			if ( j || edges->wrapsAcross ? TURNS( left, first ) : SHOWS( first ) && ( steep[0] || !edges->joined[RIM_LEFT] ) ) {
 				RB_AddCurveLine( run, a, c );
 			}
-			if ( i == numRows - 2 && SHOWS( second ) && ( steep[1] || !edges->joined[RIM_BOTTOM] ) ) {
+			if ( i == numRows - 2 && !edges->wrapsDown && SHOWS( second ) && ( steep[1] || !edges->joined[RIM_BOTTOM] ) ) {
 				RB_AddCurveLine( run, c, d );
 			}
-			if ( j == numColumns - 2 && SHOWS( second ) && ( steep[1] || !edges->joined[RIM_RIGHT] ) ) {
+			if ( j == numColumns - 2 && !edges->wrapsAcross && SHOWS( second ) && ( steep[1] || !edges->joined[RIM_RIGHT] ) ) {
 				RB_AddCurveLine( run, b, d );
 			}
 			above[j] = second;

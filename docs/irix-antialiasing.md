@@ -99,8 +99,14 @@ Three details make it work:
 ### Which edges get a line
 
 **Walls** are worked out once, when the map loads. Edges are matched by their corner positions, and dropped if
-a surface simply continues across them. In the test demo's map 12,350 of 44,010 edges were left, found in about
-0.17 seconds. `r_smoothEdges 1` also skips inside corners, such as where a wall meets the floor; 2 keeps them.
+a surface simply continues across them. In the test demo's map 14,158 of 44,010 edges were left, found in about
+0.22 seconds. `r_smoothEdges 1` also skips inside corners, such as where a wall meets the floor; 2 keeps them.
+It also keeps edges where a flat surface goes on with another texture, such as a floor and its trim.
+
+Where two walls meet, both have a line in the same place, but only one is drawn. Beyond the edge the other wall
+can be nearer than the line, which hides it, and then the second line would be drawn over the good one. On an
+inside corner the wall seen from the lowest angle gets the line, on an outside corner the one facing the viewer
+most, and on a flat surface the one on the viewer's side.
 
 **Curves** (arches, pillars) change with distance and viewpoint, so they are done every frame. A line is drawn
 around open rims and wherever a triangle facing the viewer meets one facing away: the silhouette.
@@ -138,6 +144,17 @@ the screen.
   them. Those edges have to be found and left out.
 - **White outlines on one player skin.** Its second layer darkens the first, so one line can't match it. Such
   skins are skipped.
+
+- **Little teeth along stairs.** Both walls at an edge drew a line, and the worse one often covered the better
+  one. Now one is chosen for each view, as described above.
+- **Light lines along dark trim.** Right at the edge of a wall its texture has often started again, so the line
+  got the colour of the opposite side. Lines now read the texture half a texel further in.
+- **Long walls without lines.** Walls too long for one page of pre-lit texture were left out, so they got no
+  lines either. They now keep less detail along their length instead.
+
+To check the first two, the same views were drawn at 2560x1920 on a PC and scaled down as a reference. Allowing for
+a shift of up to half a pixel, since a line moves its edge outwards by about that much, the new way was closer
+to the reference in all 8 views that were scored.
 
 ## What it doesn't do
 

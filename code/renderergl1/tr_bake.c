@@ -46,6 +46,8 @@ or (at your option) any later version.
 #define MAX_PAGE_SIZE	1024
 #define MAX_PAGES		256
 #define MAX_LEVEL		3
+#define LEAST_CROWDED	0.75f		// of r_bakeDetail, if there are too many walls
+#define LEAST_SQUEEZED	0.25f		// of the detail along a wall that is longer than a page
 #define GUTTER			4		// copies of the edge around each area, for filtering
 #define NEARBY			300		// how many areas to try for the gaps in a page
 #define ALIGN			4
@@ -313,12 +315,23 @@ R_LayOutArea
 qfalse if it's too big for a page
 ================
 */
-static qboolean R_LayOutArea( area_t *area, float detail ) {
+static qboolean R_LayOutArea( area_t *area, float detail, qboolean squeeze ) {
 	int		i, j;
 
 	area->detail = detail;
 	for ( j = 0 ; j < 2 ; j++ ) {
 		area->scale[j] = MAX( 1, area->fullScale[j] * detail );		// the light needs 1
+		if ( squeeze ) {
+			// a long wall only loses detail along its length
+			float	most = ( pageSize - 2 * GUTTER - ALIGN ) / MAX( 1, area->maxLuxel[j] - area->minLuxel[j] );
+
+			if ( area->scale[j] > most ) {
+				if ( most < 1 || most < area->fullScale[j] * LEAST_SQUEEZED ) {
+					return qfalse;
+				}
+				area->scale[j] = most;
+			}
+		}
 		area->offset[j] = GUTTER - floor( area->minLuxel[j] * area->scale[j] );
 	}
 
@@ -358,9 +371,9 @@ static qboolean R_SizeArea( area_t *area, float limit ) {
 	float	detail = area->fine > limit ? sqrt( limit / area->fine ) : 1;
 
 	detail = MAX( detail, leastDetail );
-	while ( !R_LayOutArea( area, detail ) ) {
+	while ( !R_LayOutArea( area, detail, qfalse ) ) {
 		if ( detail <= leastDetail ) {
-			return qfalse;
+			return R_LayOutArea( area, detail, qtrue );
 		}
 		detail = MAX( detail * 0.95f, leastDetail );
 	}
@@ -1091,6 +1104,7 @@ static void R_UseArea( const area_t *area, shader_t *shader ) {
 		}
 		Com_Memcpy( mesh.color + i * mesh.stride * sizeof( float ), area->color, 4 );
 	}
+	area->surf->unlitShader = area->surf->shader;
 	area->surf->shader = shader;
 }
 
@@ -1292,6 +1306,12 @@ void R_BakeLight( world_t *world ) {
 		worldAll += areas[i].world;
 		finest = MAX( finest, areas[i].fine );
 	}
+
+	// a little less detail everywhere is better than leaving walls out
+	while ( leastDetail > r_bakeDetail->value * LEAST_CROWDED && leastDetail > 0.25f
+		&& R_SizeAreas( areas, numAreas, 0 ) > 0.9 * space ) {
+		leastDetail *= 0.97f;
+	}
 	want = kept = numAreas;
 	needed = most = R_SizeAreas( areas, numAreas, finest );
 	high = finest;
@@ -1376,7 +1396,7 @@ void R_BakeLight( world_t *world ) {
 	sources = NULL;
 	numSources = maxSources = 0;
 
-	ri.Printf( PRINT_ALL, "...baked the light into %d of %d surfaces, %d don't fit, %d are too complex, %d have odd coordinates\n",
+	ri.Printf( PRINT_ALL, "...baked the light into %d of %d surfaces, %d don't fit, %d are too complex, %d are too large or have odd coordinates\n",
 		baked, want + skipped[0] + skipped[1], want - kept, skipped[0], skipped[1] );
 	ri.Printf( PRINT_ALL, "...that's %.0f%% of the size of the suitable ones, all of them would take %.0f MB\n",
 		worldAll ? 100 * worldBaked / worldAll : 0, needed * pageBytes / ( (double)pageSize * pageSize * 1024 * 1024 ) );

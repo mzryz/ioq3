@@ -171,7 +171,7 @@ saved `0`, so use `-1` once to get the new behaviour.
 |---|---|---|
 | `r_bakeLight` | -1 | -1 decides by the graphics card, 0 is off, 1 is on, with 16-bit textures. 2 uses 32-bit, which takes twice the memory and isn't recommended |
 | `r_bakeMegs` | 48 | The most graphics memory to use for it, in megabytes |
-| `r_bakeDetail` | 0.6 | The least detail a wall may keep, from 0.25 to 1. Higher is sharper, but fewer walls may fit |
+| `r_bakeDetail` | 0.6 | The least detail walls should keep, from 0.25 to 1. If they don't all fit, it can go down to three quarters of this |
 | `r_bakePage` | 512 | The size of the textures that hold the walls: 512 or 1024 |
 
 - **The walls can look softer close up.** The game takes detail away only if the walls don't fit
@@ -199,7 +199,7 @@ Or in the game's console, type `/r_smoothEdges 1` and then `/vid_restart`. The g
 |---|---|
 | 0 | Off |
 | 1 | Edges that stick out or end in the open, where it shows most |
-| 2 | Inside corners too, such as where a wall meets the floor |
+| 2 | Inside corners too, such as where a wall meets the floor, and where two textures meet on a flat surface |
 
 The numbers are about walls and doors. Everything else is smoothed with both.
 
@@ -332,7 +332,7 @@ desktop session.
   but other graphics boards may differ.
 
 The tags `irix-working-60fps`, `irix-working-80fps`, `irix-working-fullscreen`,
-`irix-working-prelit`, `irix-working-fastload`, `irix-working-smooth`, `irix-working-auto`, `irix-working-edges`, `irix-working-curves`, `irix-working-models`, `irix-working-doors`, `irix-working-threads` and `irix-working-copyframe` mark the main steps along the way.
+`irix-working-prelit`, `irix-working-fastload`, `irix-working-smooth`, `irix-working-auto`, `irix-working-edges`, `irix-working-curves`, `irix-working-models`, `irix-working-doors`, `irix-working-threads`, `irix-working-copyframe` and `irix-working-arches` mark the main steps along the way.
 
 ## Thanks
 
