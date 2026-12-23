@@ -636,6 +636,11 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 			if (oldShader != NULL) {
 				RB_EndSurface();
 			}
+#ifdef USE_NATIVE_X11
+			if ( shader->sort > SS_OPAQUE ) {
+				RB_DrawEdges( oldDepthRange );
+			}
+#endif
 			RB_BeginSurface( shader, fogNum );
 			oldShader = shader;
 			oldFogNum = fogNum;
@@ -750,6 +755,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	if (oldShader != NULL) {
 		RB_EndSurface();
 	}
+#ifdef USE_NATIVE_X11
+	RB_DrawEdges( oldDepthRange );
+#endif
 
 	// go back to the world modelview matrix
 	qglLoadMatrixf( backEnd.viewParms.world.modelMatrix );

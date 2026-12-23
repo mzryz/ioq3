@@ -1867,6 +1867,7 @@ void RE_LoadWorldMap( const char *name ) {
 #ifdef USE_NATIVE_X11
 	R_BakeLight( tr.world );
 	R_BuildWorldLists( tr.world );
+	R_BuildEdges( tr.world );
 #endif
 
     ri.FS_FreeFile( buffer.v );

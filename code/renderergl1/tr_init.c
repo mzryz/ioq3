@@ -128,6 +128,9 @@ cvar_t	*r_skyDebug;
 cvar_t	*r_smp;
 cvar_t	*r_worldLists;
 cvar_t	*r_bakeLight;
+cvar_t	*r_smoothEdges;
+cvar_t	*r_smoothEdgeWidth;
+cvar_t	*r_smoothEdgeBlur;
 cvar_t	*r_bakeMegs;
 cvar_t	*r_bakePage;
 cvar_t	*r_bakeDetail;
@@ -1104,6 +1107,9 @@ void R_Register( void )
 	r_smp = ri.Cvar_Get( "r_smp", "0", CVAR_ARCHIVE | CVAR_LATCH );
 	r_worldLists = ri.Cvar_Get( "r_worldLists", "0", CVAR_LATCH );
 	r_bakeLight = ri.Cvar_Get( "r_bakeLight", "-1", CVAR_ARCHIVE | CVAR_LATCH );
+	r_smoothEdges = ri.Cvar_Get( "r_smoothEdges", "0", CVAR_ARCHIVE | CVAR_LATCH );
+	r_smoothEdgeWidth = ri.Cvar_Get( "r_smoothEdgeWidth", "1", 0 );
+	r_smoothEdgeBlur = ri.Cvar_Get( "r_smoothEdgeBlur", "1.5", 0 );
 	r_bakeMegs = ri.Cvar_Get( "r_bakeMegs", "48", CVAR_ARCHIVE | CVAR_LATCH );
 	r_bakePage = ri.Cvar_Get( "r_bakePage", "512", CVAR_ARCHIVE | CVAR_LATCH );
 	r_bakeDetail = ri.Cvar_Get( "r_bakeDetail", "0.6", CVAR_ARCHIVE | CVAR_LATCH );
@@ -1327,6 +1333,7 @@ void RE_Shutdown( qboolean destroyWindow ) {
 		R_IssuePendingRenderCommands();
 #ifdef USE_NATIVE_X11
 		R_FreeWorldLists();
+		R_FreeEdges();
 #endif
 		R_DeleteTextures();
 	}

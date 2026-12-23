@@ -229,6 +229,9 @@ static void RB_SurfaceTriangles( srfTriangles_t *srf ) {
 	qboolean	needsNormal;
 
 #ifdef USE_NATIVE_X11
+	if ( srf->edges ) {
+		RB_AddEdges( srf->edges, srf->dlightBits[backEnd.smpFrame] & backEnd.dlightMask );
+	}
 	if ( RB_StaticSurface( srf->list, srf->dlightBits[backEnd.smpFrame] & backEnd.dlightMask, srf->numVerts, srf->numIndexes ) ) {
 		return;
 	}
@@ -790,6 +793,9 @@ static void RB_SurfaceFace( srfSurfaceFace_t *surf ) {
 	int			dlightBits;
 
 #ifdef USE_NATIVE_X11
+	if ( surf->edges ) {
+		RB_AddEdges( surf->edges, surf->dlightBits[backEnd.smpFrame] & backEnd.dlightMask );
+	}
 	if ( RB_StaticSurface( surf->list, surf->dlightBits[backEnd.smpFrame] & backEnd.dlightMask, surf->numPoints, surf->numIndices ) ) {
 		return;
 	}

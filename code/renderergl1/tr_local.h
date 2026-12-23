@@ -563,6 +563,8 @@ typedef struct srfGridMesh_s {
 
 
 #define	VERTEXSIZE	8
+typedef struct surfaceEdges_s surfaceEdges_t;
+
 typedef struct {
 	surfaceType_t	surfaceType;
 	cplane_t	plane;
@@ -571,6 +573,7 @@ typedef struct {
 	int			dlightBits[SMP_FRAMES];
 
 	int			list;					// see tr_lists.c, 0 if there isn't one
+	surfaceEdges_t	*edges;				// see tr_edges.c, NULL if there aren't any
 
 	// triangle definitions (no normals at points)
 	int			numPoints;
@@ -594,6 +597,7 @@ typedef struct {
 	float			radius;
 
 	int				list;				// see tr_lists.c, 0 if there isn't one
+	surfaceEdges_t	*edges;				// see tr_edges.c, NULL if there aren't any
 
 	// triangle definitions
 	int				numIndexes;
@@ -1056,6 +1060,9 @@ extern cvar_t	*r_skyDebug;		// write the geometry of this many skies to stderr
 extern cvar_t	*r_smp;			// draw on another processor
 extern cvar_t	*r_worldLists;	// keep the fixed parts of the map in display lists
 extern cvar_t	*r_bakeLight;	// multiply the light into the walls' textures: 1 = 16 bit, 2 = 32 bit, -1 = if the graphics card suits it
+extern cvar_t	*r_smoothEdges;	// hide jagged edges under smooth lines: 1 = where they show most, 2 = inside corners too
+extern cvar_t	*r_smoothEdgeWidth;	// 0 = not now, for comparing
+extern cvar_t	*r_smoothEdgeBlur;	// use smaller textures for them, or they get specks
 extern cvar_t	*r_bakeMegs;	// texture memory to use for that
 extern cvar_t	*r_bakePage;	// size of those textures: 512 or 1024
 extern cvar_t	*r_bakeDetail;	// how much of the walls' detail to keep at least, 1 = all
@@ -1674,6 +1681,10 @@ void RB_CountBakedPages( void );
 void R_ReportBakedPages( void );
 shader_t *R_BakedShader( const shader_t *original, image_t *image, int page );
 void R_BuildWorldLists( world_t *world );
+void R_BuildEdges( world_t *world );
+void R_FreeEdges( void );
+void RB_AddEdges( const surfaceEdges_t *edges, int dlightBits );
+void RB_DrawEdges( qboolean depthHack );
 void R_FreeWorldLists( void );
 void RB_BeginStaticSurfaces( void );
 qboolean RB_StaticSurface( int list, int dlightBits, int numVerts, int numIndexes );
