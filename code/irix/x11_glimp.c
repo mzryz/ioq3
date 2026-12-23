@@ -433,6 +433,7 @@ static qboolean GLimp_CreateWindow( XVisualInfo *visual, int width, int height,
 }
 
 static cvar_t	*r_noSwap;
+static cvar_t	*r_copyFrame;
 static cvar_t	*r_vertexPreclip;
 
 /*
@@ -561,6 +562,10 @@ static rserr_t GLimp_SetMode( int mode, qboolean fullscreen, qboolean noborder )
 	// IRIX can't turn off waiting for the retrace, so to measure speed don't
 	// swap at all.  Everything is still drawn, but the window doesn't change.
 	r_noSwap = ri.Cvar_Get( "r_noSwap", "0", 0 );
+
+	// Copying the picture to the window instead doesn't have to wait, but it
+	// takes time, and the picture can tear.
+	r_copyFrame = ri.Cvar_Get( "r_copyFrame", "0", CVAR_ARCHIVE );
 
 	// VPro has no real clipping, and gets polygons wrong that come very close
 	// to the eye.  This makes the driver clip those: 1 = fast, 2 = thorough.
@@ -833,6 +838,50 @@ void GLimp_CheckFullscreen( void )
 
 /*
 ===============
+GLimp_CopyFrame
+
+Show the finished picture without swapping, so without waiting for the retrace
+===============
+*/
+static void GLimp_CopyFrame( void )
+{
+	// everything that the renderer keeps track of has to stay as it was
+	glPushAttrib( GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_CURRENT_BIT |
+		GL_PIXEL_MODE_BIT | GL_TRANSFORM_BIT | GL_VIEWPORT_BIT );
+
+	glDisable( GL_ALPHA_TEST );
+	glDisable( GL_BLEND );
+	glDisable( GL_CLIP_PLANE0 );
+	glDisable( GL_DEPTH_TEST );
+	glDisable( GL_DITHER );
+	glDisable( GL_FOG );
+	glDisable( GL_SCISSOR_TEST );
+	glDisable( GL_STENCIL_TEST );
+	glDisable( GL_TEXTURE_2D );
+	glColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
+
+	glViewport( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
+	glMatrixMode( GL_PROJECTION );
+	glPushMatrix();
+	glLoadIdentity();
+	glMatrixMode( GL_MODELVIEW );
+	glPushMatrix();
+	glLoadIdentity();
+
+	glReadBuffer( GL_BACK );
+	glDrawBuffer( GL_FRONT );
+	glRasterPos2f( -1, -1 );
+	glCopyPixels( 0, 0, glConfig.vidWidth, glConfig.vidHeight, GL_COLOR );
+
+	glPopMatrix();
+	glMatrixMode( GL_PROJECTION );
+	glPopMatrix();
+	glPopAttrib();
+	glFlush();
+}
+
+/*
+===============
 GLimp_EndFrame
 
 May be called from the render thread
@@ -844,5 +893,10 @@ void GLimp_EndFrame( void )
 	if( r_noSwap->integer )
 		glFlush();
 	else if( !drawToFront )
-		glXSwapBuffers( x11.dpy, x11.win );
+	{
+		if( r_copyFrame->integer )
+			GLimp_CopyFrame();
+		else
+			glXSwapBuffers( x11.dpy, x11.win );
+	}
 }

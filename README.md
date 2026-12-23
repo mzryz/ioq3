@@ -236,10 +236,26 @@ Set `r_mode`, then use `/vid_restart` or start the game again:
 | `r_videoSwitch` | 1 | Switches the video output so that the picture fills the screen. 0 leaves it alone and centres the picture on black |
 | `r_displayRefresh` | 0 | The refresh rate to use. 0 looks for 60 Hz, then 75, then 72. It isn't remembered, so put it in `autoexec.cfg` or after `./play` |
 
-**Why it drops straight from 60 to 30.** IRIX always waits for the monitor, and `r_swapInterval 0`
-can't turn that off. A frame that just misses one refresh has to wait for the next. At 75 Hz, it
+**Why it drops straight from 60 to 30.** IRIX waits for the monitor to swap pictures, and
+`r_swapInterval 0` can't turn that off. A frame that just misses one refresh has to wait for the next. At 75 Hz, it
 drops to 37 instead, but each frame also has less time to be ready (13.3 ms instead of 16.7), so
 it happens more often. 60 Hz is usually the better choice.
+
+**Not waiting for the monitor.** `r_copyFrame 1` copies each finished picture to the screen instead of
+swapping. It's off by default, as the picture can tear. It works at once, without `/vid_restart`, and
+the game remembers it. Quake also has its own limit of 85 fps, which `com_maxfps 125` raises:
+
+    ./play +set r_copyFrame 1 +set com_maxfps 125
+
+On the test machine's V12 at 60 Hz, without smooth edges:
+
+| | Swapping | Copying | Nothing shown (`r_noSwap 1`) |
+|---|---|---|---|
+| 640x480 | 58 fps | 84 fps | 104 fps |
+| 800x600 | 58 fps | 70 fps | |
+| 1024x768 | 51 fps | 52 fps, but steadier | |
+
+Copying takes 2 to 5 ms for each frame, so it gains the most where frames are quick to draw.
 
 **How it fills the screen.** The game loads the video format that matches the size, such as
 `/usr/gfx/ucode/ODSY/vof/800x600_60.vfo`, and your monitor stretches the picture. If there isn't
@@ -316,7 +332,7 @@ desktop session.
   but other graphics boards may differ.
 
 The tags `irix-working-60fps`, `irix-working-80fps`, `irix-working-fullscreen`,
-`irix-working-prelit`, `irix-working-fastload`, `irix-working-smooth`, `irix-working-auto`, `irix-working-edges`, `irix-working-curves`, `irix-working-models`, `irix-working-doors` and `irix-working-threads` mark the main steps along the way.
+`irix-working-prelit`, `irix-working-fastload`, `irix-working-smooth`, `irix-working-auto`, `irix-working-edges`, `irix-working-curves`, `irix-working-models`, `irix-working-doors`, `irix-working-threads` and `irix-working-copyframe` mark the main steps along the way.
 
 ## Thanks
 
