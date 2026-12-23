@@ -1055,6 +1055,10 @@ extern	cvar_t	*r_finish;
 extern cvar_t	*r_skyDebug;		// write the geometry of this many skies to stderr
 extern cvar_t	*r_smp;			// draw on another processor
 extern cvar_t	*r_worldLists;	// keep the fixed parts of the map in display lists
+extern cvar_t	*r_bakeLight;	// multiply the light into the walls' textures: 1 = 16 bit, 2 = 32 bit
+extern cvar_t	*r_bakeMegs;	// texture memory to use for that
+extern cvar_t	*r_bakePage;	// size of those textures: 512 or 1024
+extern cvar_t	*r_bakeDetail;	// how much of the walls' detail to keep at least, 1 = all
 extern cvar_t	*r_skyCull;		// don't send sky triangles that are out of view
 extern cvar_t	*r_skyPrimitives;	// how to send the sky: 0 = like everything else, 1 = glDrawElements, 2 = glBegin(GL_TRIANGLES)
 extern cvar_t	*r_skyDepth;		// 1 = give the sky a depth range that isn't empty
@@ -1665,6 +1669,10 @@ void GLimp_CheckFullscreen( void );
 #endif
 
 #ifdef USE_NATIVE_X11
+void R_BakeLight( world_t *world );
+void RB_CountBakedPages( void );
+void R_ReportBakedPages( void );
+shader_t *R_BakedShader( const shader_t *original, image_t *image, int page );
 void R_BuildWorldLists( world_t *world );
 void R_FreeWorldLists( void );
 void RB_BeginStaticSurfaces( void );

@@ -1186,6 +1186,10 @@ const void	*RB_SwapBuffers( const void *data ) {
 		qglFinish();
 	}
 
+#ifdef USE_NATIVE_X11
+	RB_CountBakedPages();
+#endif
+
 	GLimp_LogComment( "***************** RB_SwapBuffers *****************\n\n\n" );
 
 	GLimp_EndFrame();

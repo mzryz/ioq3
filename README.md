@@ -9,7 +9,8 @@ please report problems here and not to them.
 
 **Contents:** [What it does](#what-it-does) · [Speed](#speed) · [What you need](#what-you-need) ·
 [Quick start](#quick-start) · [Where files go](#where-files-go) ·
-[Using two processors](#using-two-processors) · [Screen modes](#screen-modes) ·
+[Using two processors](#using-two-processors) · [Pre-lit walls](#pre-lit-walls) ·
+[Screen modes](#screen-modes) ·
 [Other settings](#other-settings) · [Quirks](#quirks) · [Troubleshooting](#troubleshooting) ·
 [For developers](#for-developers) · [Thanks](#thanks)
 
@@ -19,6 +20,8 @@ please report problems here and not to them.
 - **Draws on a second processor** while the first prepares the next frame.
 - **Fills the screen** at 640x480, 800x600 and 1024x768 by switching the video output, then puts
   your desktop back when you quit, or if the game crashes.
+- **Can draw walls once instead of twice**, which is about a quarter faster at 1024x768. It's
+  [off until you turn it on](#pre-lit-walls).
 - **Runs the game code natively** instead of as interpreted bytecode, which is much faster.
 - **Draws skies correctly on VPro**, working around a hardware bug that leaves stray triangles
   across them.
@@ -39,12 +42,19 @@ The timedemo `four` at 640x480 on that machine, not waiting for the monitor:
 | + sound on the second processor | 71 |
 | Drawing on the second processor instead | **82 to 85** |
 
-In normal play at 60 Hz:
+With [pre-lit walls](#pre-lit-walls), which are off by default, and the lighter graphics settings:
+
+| Resolution | Walls drawn twice | Pre-lit walls |
+|---|---|---|
+| 800x600 | 71 | **86** |
+| 1024x768 | 54 | **69** |
+
+In normal play at 60 Hz, without pre-lit walls:
 
 | Resolution | What to expect |
 |---|---|
 | 640x480, 800x600 | Mostly a steady 60. **800x600 is the sweet spot.** |
-| 1024x768 | Playable, but often drops to 30 |
+| 1024x768 | Playable, but often drops to 30. Pre-lit walls should help |
 
 The play figures are with the lighter graphics settings [below](#lighter-graphics).
 
@@ -131,6 +141,36 @@ quit, a line like this shows how it went:
 At 60 Hz, about 16.7 ms or less means that most frames arrived on time. These times include
 waiting for the monitor.
 
+## Pre-lit walls
+
+VPro can't draw two textures at once, so walls are normally drawn twice: first one texture, then the
+other, for the wall and the light on it. With this on, the game combines the two when a map loads, and
+then draws those walls once. On an Octane with V12 graphics, turn it on with:
+
+    ./play +set r_bakeLight 1
+
+The game remembers it. To turn it off again, use `+set r_bakeLight 0`. In the game's console, follow a
+change with `/vid_restart`.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `r_bakeLight` | 0 | 1 turns it on, with 16-bit textures. 2 uses 32-bit, which takes twice the memory and isn't recommended |
+| `r_bakeMegs` | 48 | The most graphics memory to use for it, in megabytes |
+| `r_bakeDetail` | 0.6 | The least detail a wall may keep, from 0.25 to 1. Higher is sharper, but fewer walls may fit |
+| `r_bakePage` | 512 | The size of the textures that hold the walls: 512 or 1024 |
+
+- **The walls can look softer close up.** The game takes detail away only if the walls don't fit
+  otherwise, so small maps such as q3dm1 stay almost as sharp as before.
+- **Maps take longer to load**: about 14 seconds longer for q3dm6 on the test machine.
+- **More memory isn't better.** 48 MB suits a V12 with 128 MB. Without less detailed walls, anything
+  above that made the game hitch, and an early version that used 72 MB ran at 10 frames per second.
+- **Cards with less memory haven't been tested.** Start with a much lower `r_bakeMegs`, such as 8, and
+  leave this off if the game stutters.
+- **Walls with extra effects are still drawn twice or more**, so maps with many of them, such as
+  q3tourney4, gain less.
+
+`play.log` says how many walls it covered, and how much detail they kept.
+
 ## Screen modes
 
 Set `r_mode`, then use `/vid_restart` or start the game again:
@@ -187,7 +227,7 @@ out any you'd rather not have:
   they'd use their own, slower bytecode.
 - **Only the OpenGL 1 renderer is included.** The newer one needs far more than VPro offers.
 - **VPro can't draw two textures at once**, so walls with lighting are drawn in two passes. That's
-  part of why higher resolutions slow down.
+  part of why higher resolutions slow down. [Pre-lit walls](#pre-lit-walls) avoid it for most walls.
 - **Voice chat, OpenAL and web downloads aren't built in.**
 - **The dedicated server**, `build/IRIX/ioq3ded`, is built but hasn't been tested.
 
@@ -201,6 +241,7 @@ out any you'd rather not have:
 | Black borders in fullscreen | `play.log` says why. There may be no video format for that size, or a damaged one, which the game skips. SGI's originals are in `eoe.sw.gfx` on the IRIX overlay discs |
 | Desktop stuck at the wrong size | `/usr/gfx/setmon -n 1600x1200_60`, with your own desktop's format |
 | Flicker or missing graphics | Try `r_smp 0` |
+| Stutters with pre-lit walls | Lower `r_bakeMegs`, or use `r_bakeLight 0` |
 | Monitor shows nothing, or "out of range" | Start with `./play +set r_videoSwitch 0` |
 
 `./fs 1024x768_60` tries a video format with SGI's own `setmon` and shows a test picture.
@@ -220,14 +261,15 @@ desktop session.
 - **Another processor:** the build is for the R12000. Use `CPU=r10000 ./b`, for example.
 - **After changing a header**, run `gmake -f Makefile.irix clean` first. With MIPSpro, the makefile
   doesn't notice which files use it.
-- **The IRIX code** is in `code/irix`, and the drawing thread in `code/renderergl1/tr_smp.c`.
+- **The IRIX code** is in `code/irix`, the drawing thread in `code/renderergl1/tr_smp.c`,
+  and the pre-lit walls in `code/renderergl1/tr_bake.c`.
 - **Don't call `XSGIvcListVideoFormats`** to list every video format. It has brought down the X
   server on VPro. Load them by name.
 - `r_worldLists 1` keeps the level's walls in display lists. It was 4% slower here, so it's off,
   but other graphics boards may differ.
 
-The tags `irix-working-60fps`, `irix-working-80fps` and `irix-working-fullscreen` mark the main
-steps along the way.
+The tags `irix-working-60fps`, `irix-working-80fps`, `irix-working-fullscreen` and
+`irix-working-prelit` mark the main steps along the way.
 
 ## Thanks
 

@@ -127,6 +127,10 @@ cvar_t	*r_finish;
 cvar_t	*r_skyDebug;
 cvar_t	*r_smp;
 cvar_t	*r_worldLists;
+cvar_t	*r_bakeLight;
+cvar_t	*r_bakeMegs;
+cvar_t	*r_bakePage;
+cvar_t	*r_bakeDetail;
 cvar_t	*r_skyCull;
 cvar_t	*r_skyPrimitives;
 cvar_t	*r_skyDepth;
@@ -1099,6 +1103,10 @@ void R_Register( void )
 	r_skyDebug = ri.Cvar_Get( "r_skyDebug", "0", 0 );
 	r_smp = ri.Cvar_Get( "r_smp", "0", CVAR_ARCHIVE | CVAR_LATCH );
 	r_worldLists = ri.Cvar_Get( "r_worldLists", "0", CVAR_LATCH );
+	r_bakeLight = ri.Cvar_Get( "r_bakeLight", "0", CVAR_ARCHIVE | CVAR_LATCH );
+	r_bakeMegs = ri.Cvar_Get( "r_bakeMegs", "48", CVAR_ARCHIVE | CVAR_LATCH );
+	r_bakePage = ri.Cvar_Get( "r_bakePage", "512", CVAR_ARCHIVE | CVAR_LATCH );
+	r_bakeDetail = ri.Cvar_Get( "r_bakeDetail", "0.6", CVAR_ARCHIVE | CVAR_LATCH );
 	r_skyCull = ri.Cvar_Get( "r_skyCull", "1", 0 );
 	r_skyPrimitives = ri.Cvar_Get( "r_skyPrimitives", "0", 0 );
 	r_skyDepth = ri.Cvar_Get( "r_skyDepth", "0", 0 );
@@ -1325,6 +1333,7 @@ void RE_Shutdown( qboolean destroyWindow ) {
 
 #ifdef USE_NATIVE_X11
 	R_StopRenderThread();
+	R_ReportBakedPages();
 #endif
 
 	R_DoneFreeType();

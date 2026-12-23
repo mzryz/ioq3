@@ -1865,6 +1865,7 @@ void RE_LoadWorldMap( const char *name ) {
 	tr.world = &s_worldData;
 
 #ifdef USE_NATIVE_X11
+	R_BakeLight( tr.world );
 	R_BuildWorldLists( tr.world );
 #endif
 
