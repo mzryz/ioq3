@@ -209,6 +209,7 @@ another.
 
 Smoothing the whole picture was tried as well. Drawing it at twice the height and shrinking it halved the
 speed at 640x480, because the V12 is slow at copying the picture. Its accumulation buffer was slower still.
+[How it all works](docs/irix-antialiasing.md) has the details and measurements.
 
 ## Screen modes
 
