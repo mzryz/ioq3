@@ -7,12 +7,41 @@ This is an unofficial port of [ioquake3](https://github.com/ioquake/ioq3), tuned
 **Octane with VPro (Odyssey) graphics**. It isn't made or supported by the ioquake3 project, so
 please report problems here and not to them.
 
-**Contents:** [What it does](#what-it-does) · [Speed](#speed) · [What you need](#what-you-need) ·
+**Contents:** [Install the package](#install-the-package) · [What it does](#what-it-does) · [Speed](#speed) · [What you need](#what-you-need) ·
 [Quick start](#quick-start) · [Where files go](#where-files-go) ·
 [Using two or more processors](#using-two-or-more-processors) · [Pre-lit walls](#pre-lit-walls) ·
 [Screen modes](#screen-modes) ·
 [Other settings](#other-settings) · [Quirks](#quirks) · [Troubleshooting](#troubleshooting) ·
 [For developers](#for-developers) · [Thanks](#thanks)
+
+## Install the package
+
+You don't need to build anything: **[download ioquake3-1.0-irix.tardist](https://github.com/mzryz/ioq3/releases/download/irix-1.0/ioquake3-1.0-irix.tardist)**
+(3 MB). The [release page](https://github.com/mzryz/ioq3/releases/tag/irix-1.0) has more details.
+
+It needs IRIX 6.5, OpenGL graphics, an R5000, R8000, R10000 or later processor, and the files of
+**your own copy of Quake III Arena**, updated to 1.32.
+
+1. Open the file with Software Manager, or as root:
+
+       inst -a -f ioquake3-1.0-irix.tardist
+
+2. Copy the game's files, as root. If they're already in `~/.q3a/baseq3`, skip this:
+
+       cp pak[0-8].pk3 /usr/local/games/ioquake3/baseq3
+       chmod 644 /usr/local/games/ioquake3/baseq3/*.pk3
+
+3. Log out of the desktop and in again. Then choose **Find > Games** on the Toolchest and open
+   **Quake_III_Arena**, or run `/usr/local/bin/ioquake3`.
+
+It starts in a window. `/usr/local/bin/ioquake3 +set r_fullscreen 1` fills the screen, and it's remembered.
+Settings are in `~/.ioquake3/baseq3`, and the log is `~/.ioquake3/log`. It already uses a second
+processor if there is one.
+
+`/usr/local/bin/ioq3ded +map q3dm7` starts a server for others to join.
+
+The sections on building, and on where files go, are for building it yourself. Where the others say
+`./play`, use `/usr/local/bin/ioquake3`, and `~/.ioquake3/log` for `play.log`.
 
 ## What it does
 
@@ -333,7 +362,8 @@ desktop session.
   but other graphics boards may differ.
 
 The tags `irix-working-60fps`, `irix-working-80fps`, `irix-working-fullscreen`,
-`irix-working-prelit`, `irix-working-fastload`, `irix-working-smooth`, `irix-working-auto`, `irix-working-edges`, `irix-working-curves`, `irix-working-models`, `irix-working-doors`, `irix-working-threads`, `irix-working-copyframe`, `irix-working-arches` and `irix-working-vidmode` mark the main steps along the way.
+`irix-working-prelit`, `irix-working-fastload`, `irix-working-smooth`, `irix-working-auto`, `irix-working-edges`, `irix-working-curves`, `irix-working-models`, `irix-working-doors`, `irix-working-threads`, `irix-working-copyframe`, `irix-working-arches` and `irix-working-vidmode` mark the main steps along the way. `irix-1.0` is the
+released package, which `./package` makes in `dist`. It needs SGI's `gendist`, from `inst_dev`, and GNU tar.
 
 ## Thanks
 
