@@ -1,0 +1,15 @@
+# How the desktop shows and opens the start command of ioquake3.
+# It goes by the start of the script, as links in the Icon Catalog have other names.
+TYPE ioquake3Executable
+	SUPERTYPE	Executable
+	MATCH		(mode & 0111) != 0 && string(11,10) == "# ioquake3";
+	LEGEND		Quake III Arena game
+	CMD OPEN	/usr/local/bin/ioquake3 -desktop
+	ICON {
+		if (opened) {
+			include("../iconlib/generic.exec.open.fti");
+		} else {
+			include("../iconlib/generic.exec.closed.fti");
+		}
+		include("iconlib/ioquake3.fti");
+	}

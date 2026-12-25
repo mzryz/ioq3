@@ -49,6 +49,7 @@ profile
 /bench-results/
 /diag/
 /vof/
+/dist/
 /play*.log
 /fs.log
 core

@@ -1,0 +1,104 @@
+#!/bin/ksh
+# Build, then make a package for Software Manager: dist/ioquake3-VERSION-irix.tardist
+# Raise both numbers for each new package that others get.
+VERSION=1.0
+NUMBER=101
+cd `dirname $0` || exit 1
+umask 022
+HERE=`pwd`
+OUT=$HERE/build/IRIX
+WORK=$OUT/package
+FROM=misc/irix/package
+TARDIST=$HERE/dist/ioquake3-$VERSION-irix.tardist
+GENDIST=${GENDIST:-/usr/sbin/gendist}
+[ -x $GENDIST ] || { echo "No $GENDIST.  It's in SGI's inst_dev package."; exit 1; }
+[ -n "$NOBUILD" ] || ./b || exit 1
+
+# gendist needs SGI's strip, not a GNU one that may come first
+PATH=/usr/sbin:/usr/bsd:/sbin:/usr/bin:/bin:$PATH
+export PATH
+# but only GNU tar can leave out who made the package
+GTAR=${GTAR:-/usr/sgug/bin/tar}
+[ -x $GTAR ] || { echo "No $GTAR.  Set GTAR to where GNU tar is."; exit 1; }
+
+rm -rf $WORK
+mkdir -p $WORK/files $WORK/made $HERE/dist || exit 1
+chmod a+rwx $HERE/dist 2>/dev/null
+
+# add MODE FILE PLACE [ATTRIBUTE]: put a file in the package
+: > $WORK/list
+add() {
+	cp "$2" $WORK/files/`basename $3` || exit 1
+	echo "f $1 root sys $3 files/`basename $3` ioquake3.sw.base $4" >> $WORK/list
+}
+folder() {
+	echo "d 0755 root sys $1 - ioquake3.sw.base" >> $WORK/list
+}
+GAME=usr/local/games/ioquake3
+folder usr/local
+folder usr/local/bin
+folder usr/local/games
+folder $GAME
+folder $GAME/baseq3
+add 0755 $FROM/ioquake3		usr/local/bin/ioquake3
+add 0755 $OUT/ioquake3		$GAME/ioquake3-bin
+add 0755 $OUT/ioq3ded		$GAME/ioq3ded-bin
+# the same start command, it goes by the name
+echo "l 0777 root sys usr/local/bin/ioq3ded - ioquake3.sw.base symval(ioquake3)" >> $WORK/list
+add 0644 $FROM/README.txt	$GAME/README.txt
+add 0644 $FROM/NOTICES.txt	$GAME/NOTICES.txt
+add 0644 COPYING.txt		$GAME/COPYING.txt
+for m in cgame qagame ui; do
+	add 0755 $OUT/baseq3/$m.so $GAME/baseq3/$m.so
+done
+# The icon, and Games in the Icon Catalog (Find on the Toolchest).  The rules for icons are
+# compiled again after installing and removing.
+TYPES=usr/lib/filetype
+RULES="cd \$rbase/$TYPES; make -u > /dev/null 2>&1"
+PAGE=usr/lib/desktop/iconcatalog/pages/C/Games
+add 0644 $FROM/ioquake3.fti $TYPES/install/iconlib/ioquake3.fti
+add 0644 $FROM/ioquake3.ftr $TYPES/install/ioquake3.ftr "exitop(\"$RULES\") removeop(\"$RULES\")"
+folder $PAGE
+echo "l 0777 root sys $PAGE/Quake_III_Arena - ioquake3.sw.base symval(/usr/local/bin/ioquake3)" >> $WORK/list
+# gendist wants the list sorted by place
+LC_ALL=C sort -k 5,5 $WORK/list > $WORK/ioquake3.idb || exit 1
+
+# What's only for finding errors takes a third of the space, and names folders of this machine
+strip $WORK/files/ioquake3-bin $WORK/files/ioq3ded-bin || exit 1
+# SGI's strip leaves shared libraries alone without -f
+strip -f $WORK/files/*.so || exit 1
+for f in $WORK/files/*; do
+	if strings -a $f | egrep "$HERE|/usr/people/" > /dev/null; then
+		echo "`basename $f` still names your folders, so there's no package."
+		exit 1
+	fi
+done
+
+cat > $WORK/ioquake3.spec <<X
+product ioquake3
+	id "ioquake3 $VERSION, Quake III Arena"
+	image sw
+		id "ioquake3 $VERSION Software"
+		version $NUMBER
+		order 9999
+		subsys base default
+			id "ioquake3 $VERSION Program"
+			replaces self
+			exp "ioquake3.sw.base"
+		endsubsys
+	endimage
+endproduct
+X
+
+echo "Making the package..."
+cd $WORK || exit 1
+$GENDIST -v -dist $WORK/made -sbase . -idb ioquake3.idb -spec ioquake3.spec > gendist.log 2>&1
+if [ $? -ne 0 -o ! -f made/ioquake3.sw ]; then
+	echo "PACKAGE FAILED:"
+	cat gendist.log
+	exit 1
+fi
+cd made && rm -f $TARDIST && $GTAR --format=ustar --owner=root --group=sys -cf $TARDIST ioquake3 ioquake3.idb ioquake3.sw || exit 1
+chmod a+rw $TARDIST
+ls -l $TARDIST
+echo "PACKAGE OK"

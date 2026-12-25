@@ -1,0 +1,101 @@
+#!/bin/ksh
+# ioquake3: starts Quake III Arena.
+# The desktop recognizes this file by the first word above, see ioquake3.ftr.
+# Anything after the command is passed on, for example: ioquake3 +set r_fullscreen 1
+# As ioq3ded it starts a server without graphics: ioq3ded +map q3dm7
+# See README.txt in the folder below.
+ROOT=${IOQUAKE3_ROOT:-/usr/local/games/ioquake3}
+MINE=$HOME/.ioquake3
+umask 022
+
+# From an icon there is no terminal, so show messages in a window
+ICON=0
+if [ "$1" = -desktop ]; then
+	ICON=1
+	shift
+fi
+say() {
+	if [ $ICON = 1 -a -x /usr/bin/X11/xconfirm ]; then
+		mkdir -p $MINE
+		cat > $MINE/message
+		/usr/bin/X11/xconfirm -c -header "Quake III Arena" -icon error -b OK -B OK \
+			-file $MINE/message > /dev/null
+		rm -f $MINE/message
+	else
+		cat
+	fi
+}
+DISPLAY=${DISPLAY:-:0}
+export DISPLAY
+
+case `/sbin/hinv -t cpu 2>/dev/null` in
+*R4[0-9]00*)
+	echo "This program needs a MIPS IV processor: R5000, R8000, R10000 or later." | say
+	exit 1
+	;;
+esac
+
+mkdir -p $MINE/baseq3 || exit 1
+
+# Where the game's own files are: the folder that has "baseq3" in it.  Q3 is remembered.
+FOUND=
+LAST=`cat $MINE/files 2>/dev/null`
+for d in "$Q3" $MINE $ROOT "$LAST" $HOME/.q3a; do
+	if [ -n "$d" -a -f "$d/baseq3/pak0.pk3" ]; then
+		FOUND=$d
+		break
+	fi
+done
+if [ -z "$FOUND" ]; then
+	say <<X
+The files of Quake III Arena are missing.  They aren't included, so you need your own
+copy of the game, updated to 1.32.  Copy pak0.pk3 to pak8.pk3 from its "baseq3"
+folder to one of these:
+
+    $ROOT/baseq3    for everyone, as root
+    $MINE/baseq3    only for you
+
+Or start it once in a terminal with Q3 set to the folder that has "baseq3" in it.
+X
+	exit 1
+fi
+if [ "$FOUND" != $ROOT -a "$FOUND" != $MINE ]; then
+	set -- +set fs_gogpath "$FOUND" "$@"
+	case $FOUND in
+	"$Q3") case $Q3 in /*) echo "$Q3" > $MINE/files ;; esac ;;
+	esac
+fi
+
+# A server stays in the terminal, which is its console
+case `basename $0` in
+ioq3ded*)
+	exec $ROOT/ioq3ded-bin +set fs_basepath $ROOT +set fs_homepath $MINE +set vm_game 0 "$@"
+	;;
+esac
+
+# The first time, choose a small window, and use a second processor if there is one.
+# The game saves its settings here from then on.  Without this file it would start from
+# a q3config.cfg next to the .pk3 files, which may be made for another machine.
+CONFIG=$MINE/baseq3/q3config.cfg
+if [ ! -f $CONFIG ]; then
+	CPUS=`/usr/sbin/mpadmin -n 2>/dev/null | wc -l`
+	SMP=0
+	[ $CPUS -gt 1 ] && SMP=1
+	cat > $CONFIG <<X
+seta r_mode "3"
+seta r_fullscreen "0"
+seta r_smp "$SMP"
+seta s_mixThread "$SMP"
+X
+fi
+
+mv $MINE/log $MINE/log.old 2>/dev/null
+$ROOT/ioquake3-bin +set fs_basepath $ROOT +set fs_homepath $MINE \
+	+set sv_pure 0 +set vm_cgame 0 +set vm_game 0 +set vm_ui 0 "$@" > $MINE/log 2>&1
+RESULT=$?
+if [ $RESULT -ne 0 ]; then
+	(echo "The game stopped with an error.  The end of $MINE/log:"
+	echo
+	tail -15 $MINE/log | cut -c1-100) | say
+fi
+exit $RESULT

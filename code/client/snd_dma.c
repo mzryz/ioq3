@@ -1301,7 +1301,19 @@ void S_GetSoundtime(void)
 #endif
 
 	if ( dma.submission_chunk < 256 ) {
+#ifdef USE_NATIVE_X11
+		// S_Update_ mixes less far ahead than usual here, so after a slow frame
+		// the last mix may end before this.  Carry on from there, as what's
+		// after it in the buffer is old sound.
+		int mixed = MAX( s_paintedtime, s_soundtime );
+
 		s_paintedtime = s_soundtime + s_mixPreStep->value * dma.speed;
+		if ( s_paintedtime > mixed ) {
+			s_paintedtime = mixed;
+		}
+#else
+		s_paintedtime = s_soundtime + s_mixPreStep->value * dma.speed;
+#endif
 	} else {
 		s_paintedtime = s_soundtime + dma.submission_chunk;
 	}
