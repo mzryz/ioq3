@@ -257,9 +257,10 @@ On the test machine's V12 at 60 Hz, without smooth edges:
 
 Copying takes 2 to 5 ms for each frame, so it gains the most where frames are quick to draw.
 
-**How it fills the screen.** The game loads the video format that matches the size, such as
-`/usr/gfx/ucode/ODSY/vof/800x600_60.vfo`, and your monitor stretches the picture. If there isn't
-one, you get a centred picture with black borders. Your monitor also has to accept the format.
+**How it fills the screen.** The game asks IRIX which video formats suit your graphics card and
+monitor, loads the one that matches the size, such as `800x600_60`, and your monitor stretches the
+picture. If there isn't one, you get a centred picture with black borders. This isn't tied to one
+kind of graphics card, but only V12 has been tested.
 
 ## Other settings
 
@@ -301,7 +302,7 @@ out any you'd rather not have:
 | `No .../baseq3/pak0.pk3` | The game files aren't where `play` looks. See [Where files go](#where-files-go) |
 | `BUILD FAILED` | Look for the first error in `build.log` |
 | Can't open the display | Log in to the desktop on the machine, and run `xhost +localhost` there |
-| Black borders in fullscreen | `play.log` says why. There may be no video format for that size, or a damaged one, which the game skips. SGI's originals are in `eoe.sw.gfx` on the IRIX overlay discs |
+| Black borders in fullscreen | `play.log` says why. There may be no video format for that size, or a damaged one. On VPro, they are in `/usr/gfx/ucode/ODSY/vof`, and SGI's originals are in `eoe.sw.gfx` on the IRIX overlay discs |
 | Desktop stuck at the wrong size | `/usr/gfx/setmon -n 1600x1200_60`, with your own desktop's format |
 | Flicker or missing graphics | Try `r_smp 0` |
 | Stutters with pre-lit walls | Lower `r_bakeMegs`, or use `r_bakeLight 0` |
@@ -326,20 +327,20 @@ desktop session.
   doesn't notice which files use it.
 - **The IRIX code** is in `code/irix`, the drawing thread in `code/renderergl1/tr_smp.c`,
   and the pre-lit walls in `code/renderergl1/tr_bake.c`.
-- **Don't call `XSGIvcListVideoFormats`** to list every video format. It has brought down the X
-  server on VPro. Load them by name.
+- **Only list video formats that match the monitor.** Asking `XSGIvcListVideoFormats` for all of
+  them has brought down the X server on VPro.
 - `r_worldLists 1` keeps the level's walls in display lists. It was 4% slower here, so it's off,
   but other graphics boards may differ.
 
 The tags `irix-working-60fps`, `irix-working-80fps`, `irix-working-fullscreen`,
-`irix-working-prelit`, `irix-working-fastload`, `irix-working-smooth`, `irix-working-auto`, `irix-working-edges`, `irix-working-curves`, `irix-working-models`, `irix-working-doors`, `irix-working-threads`, `irix-working-copyframe` and `irix-working-arches` mark the main steps along the way.
+`irix-working-prelit`, `irix-working-fastload`, `irix-working-smooth`, `irix-working-auto`, `irix-working-edges`, `irix-working-curves`, `irix-working-models`, `irix-working-doors`, `irix-working-threads`, `irix-working-copyframe`, `irix-working-arches` and `irix-working-vidmode` mark the main steps along the way.
 
 ## Thanks
 
 - **id Software** for Quake III Arena, and the [ioquake3 project](https://ioquake3.org) for keeping
   it alive.
 - **Technomancer**, whose [SDL2 for IRIX](https://github.com/techomancer/SDL/tree/SDL2-irix) showed
-  how to switch video formats reliably.
+  how to find and switch video formats on any card.
 - **Nuclear**, for the
   [write-up of the VPro bug](https://nuclear.mutantstargoat.com/blog/105-sgi_vpro_bug.html) behind
   the broken skies.

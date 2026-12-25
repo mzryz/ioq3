@@ -1,8 +1,8 @@
 /*
 vidtest.c -- shows the current video format, or a test picture
 
-Don't use XSGIvcListVideoFormats to list every format: on VPro that brought
-down the X server, and the desktop session with it.
+Don't use XSGIvcListVideoFormats to list every format, only those that match the
+monitor: on VPro that brought down the X server, and the desktop session with it.
 */
 #include <stdio.h>
 #include <stdlib.h>
