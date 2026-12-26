@@ -1,7 +1,10 @@
 #!/bin/ksh
 # Rebuild, then replay the same recorded match (demo "four") with different
 # settings and report the frame rates.  Nothing waits for the monitor, so the
-# screen stays black.  The O2 needs about 5 minutes for each of the 7 runs.
+# screen stays black.
+#
+#   ./bench          where the time goes: 7 runs, 40 minutes on the O2
+#   ./bench draw     ways to draw: 11 short runs, 15 minutes on the O2
 #
 # It's full screen at 640x480: 3D at 1280x1024_72 made the desktop of the O2 this
 # was written on glitch, even with SGI's demos.  Best started over SSH, so that you
@@ -9,7 +12,15 @@
 cd `dirname $0` || exit 1
 umask 022
 HERE=`pwd`
-OUT=$HERE/bench-results
+SET=${1:-all}
+case $SET in
+	all)  OUT=$HERE/bench-results; DEMO=four; LAST=fast;;
+	draw) OUT=$HERE/bench-results/draw; DEMO=four; LAST=nodraw;;
+	*)    echo "Usage: ./bench [all|draw]"; exit 1;;
+esac
+# only the start of "four", if it's there.  It's part of the game, so not in git
+SHORT=$HERE/short.dm_68
+[ $SET = draw -a -f $SHORT ] && DEMO=short
 BIN=${BIN:-$HERE/build/IRIX/ioquake3}
 # Where the game's files are: Q3 if it's set, or the first of these that has them
 for Q3 in "$Q3" $HOME/.ioquake3 $HOME/.q3a; do
@@ -26,25 +37,43 @@ export DISPLAY
 [ -x /usr/bin/c99 ] || NOBUILD=1
 [ -n "$NOBUILD" ] || ./b || exit 1
 mkdir -p $OUT || exit 1
-rm -f $OUT/*.log $OUT/*.prof
+# an unfinished set carries on where it stopped, a finished one starts again
+if grep 'frames.*seconds.*fps' $OUT/$LAST.log >/dev/null 2>&1; then
+	rm -f $OUT/*.log $OUT/*.prof $OUT/*.times
+fi
 
 ARGS="+set fs_basepath $Q3 +set com_introplayed 1 +set r_fullscreen 1 +set r_videoSwitch 1 +set r_mode 3 +set com_maxfps 0 +set r_fastsky 0 +set cg_draw2D 1 +set cg_drawGun 1 +set cg_simpleItems 0 +set cg_shadows 1 +set cg_marks 1 +set timedemo 1 +set nextdemo quit"
+
+# endgame PID: it only notices between frames, and loading takes a while
+endgame() {
+	kill $1 2>/dev/null
+	for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+		kill -0 $1 2>/dev/null || return
+		sleep 1
+	done
+	kill -9 $1 2>/dev/null
+}
 
 # watch PID NAME
 watch() {
 	n=0
+	checked=0
 	while kill -0 $1 2>/dev/null; do
-		# the picture is set up by now, so did the video output change?
-		if grep "MODE: " $OUT/$2.log >/dev/null 2>&1 && grep "video output is 640x480" $OUT/$2.log >/dev/null 2>&1; then
-			:
-		elif grep "MODE: " $OUT/$2.log >/dev/null 2>&1; then
-			echo "  $2: the screen didn't switch to 640x480, so stopping here.  See $OUT/$2.log"
-			kill $1; sleep 3; kill -9 $1 2>/dev/null
-			exit 1
+		# Once the picture is set up, did the video output change?  The game says so
+		# before "MODE:", so look for that first, and only once
+		if [ $checked = 0 ] && grep "MODE: " $OUT/$2.log >/dev/null 2>&1; then
+			checked=1
+			if grep "video output is 640x480" $OUT/$2.log >/dev/null 2>&1; then
+				:
+			else
+				echo "  $2: the screen didn't switch to 640x480, so stopping here.  See $OUT/$2.log"
+				endgame $1
+				exit 1
+			fi
 		fi
 		if [ $n -ge $LIMIT ]; then
 			echo "  $2: still going after $LIMIT seconds, stopping it"
-			kill $1; sleep 3; kill -9 $1 2>/dev/null
+			endgame $1
 			break
 		fi
 		sleep 1
@@ -59,15 +88,28 @@ run() {
 	mkdir -p $OUT/$name/baseq3
 	# start from the defaults, not from settings saved by an earlier run or another copy
 	echo "// empty" > $OUT/$name/baseq3/q3config.cfg
-	$BIN $ARGS +set fs_homepath $OUT/$name +set r_noSwap 1 "$@" +demo four > $OUT/$name.log 2>&1 &
+	if [ $DEMO = short ]; then
+		mkdir -p $OUT/$name/baseq3/demos
+		cp $SHORT $OUT/$name/baseq3/demos/
+	fi
+	started=$SECONDS
+	$BIN $ARGS +set fs_homepath $OUT/$name +set r_noSwap 1 "$@" +demo $DEMO > $OUT/$name.log 2>&1 &
 	watch $! $name
 	echo "$name: `grep 'frames.*seconds.*fps' $OUT/$name.log`"
+	# the processor time of everything so far.  If it grows more slowly than the
+	# clock, the game was waiting for something
+	times > $OUT/$name.times
+	echo "  with loading: `expr $SECONDS - $started` seconds, processor so far (user, system): `tail -1 $OUT/$name.times`"
 }
 
 # run it with the game as native code instead of interpreted bytecode
 MODULES=${MODULES:-$HERE/build/IRIX/baseq3}
 native() {
 	name=$1
+	if grep 'frames.*seconds.*fps' $OUT/$name.log >/dev/null 2>&1; then
+		echo "$name: `grep 'frames.*seconds.*fps' $OUT/$name.log` (from before)"
+		return
+	fi
 	mkdir -p $OUT/$name/baseq3
 	cp $MODULES/*.so $OUT/$name/baseq3/ || exit 1
 	chmod 755 $OUT/$name/baseq3/*.so
@@ -82,6 +124,26 @@ profile() {
 
 # Where does the time go?  Each run changes one thing from "base".
 BASE="+set r_smp 0 +set s_mixThread 0 +set r_bakeLight 0 +set r_vertexLight 0 +set r_textureMode GL_LINEAR_MIPMAP_LINEAR +set r_dynamiclight 1"
+
+
+if [ $SET = draw ]; then
+	native strips    $BASE +set r_primitives 1
+	native elements  $BASE +set r_primitives 2
+	native discrete  $BASE +set r_primitives 3
+	native lists     $BASE +set r_worldLists 1
+	# is it changing textures that takes the time?
+	native onetex    $BASE +set r_nobind 1
+	native tex16     $BASE +set r_texturebits 16
+	native color16   $BASE +set r_colorbits 16
+	# which things are expensive?
+	native simple    $BASE +set r_lodbias 2 +set r_subdivisions 80
+	native noworld   $BASE +set r_drawworld 0
+	native noents    $BASE +set r_drawentities 0
+	native nodraw    $BASE +set r_norefresh 1
+	chmod -R a+rX $OUT
+	echo "DONE"
+	exit 0
+fi
 
 native base      $BASE
 native baked     $BASE +set r_bakeLight 1
