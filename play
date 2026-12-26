@@ -1,16 +1,19 @@
 #!/bin/ksh
-# Play on the Octane's own screen.  Settings live in home/baseq3/q3config.cfg.
+# Play on the O2's own screen.  Settings live in home/baseq3/q3config.cfg.
 # Anything after ./play is passed on, for example: ./play +map q3dm1
 cd `dirname $0` || exit 1
 umask 022
 HERE=`pwd`
 BIN=${BIN:-$HERE/build/IRIX/ioquake3}
-Q3=${Q3:-$HOME/.q3a}
+# Where the game's files are: Q3 if it's set, or the first of these that has them
+for Q3 in "$Q3" $HOME/.ioquake3 $HOME/.q3a; do
+	[ -n "$Q3" -a -f "$Q3/baseq3/pak0.pk3" ] && break
+done
 DISPLAY=${SCREEN:-:0}
 export DISPLAY
 
-if [ ! -f $Q3/baseq3/pak0.pk3 ]; then
-	echo "No $Q3/baseq3/pak0.pk3.  Put your Quake 3 files there, or set Q3 to where they are."
+if [ ! -f "$Q3/baseq3/pak0.pk3" ]; then
+	echo "No baseq3/pak0.pk3 in ~/.ioquake3 or ~/.q3a.  Put your Quake 3 files there, or set Q3 to where they are."
 	exit 1
 fi
 mkdir -p $HERE/home/baseq3
@@ -28,4 +31,4 @@ mv play-2.log play-3.log 2>/dev/null
 mv play-1.log play-2.log 2>/dev/null
 mv play.log play-1.log 2>/dev/null
 
-exec $BIN +set fs_basepath $Q3 +set fs_homepath $HERE/home $NATIVE "$@" > play.log 2>&1
+exec $BIN +set fs_basepath "$Q3" +set fs_homepath $HERE/home $NATIVE "$@" > play.log 2>&1

@@ -45,7 +45,7 @@ or (at your option) any later version.
 
 #define MAX_PAGE_SIZE	1024
 #define MAX_PAGES		256
-#define MAX_LEVEL		3
+#define MAX_LEVEL		3		// smaller versions, where OpenGL lets us stop early
 #define LEAST_CROWDED	0.75f		// of r_bakeDetail, if there are too many walls
 #define LEAST_SQUEEZED	0.25f		// of the detail along a wall that is longer than a page
 #define GUTTER			4		// copies of the edge around each area, for filtering
@@ -1007,6 +1007,11 @@ static void R_StretchArea( area_t *area, const page_t *page ) {
 	}
 }
 
+// The smallest version of each page.  Beyond MAX_LEVEL, walls that share a page run
+// into each other.  But the O2 can't be told to stop there, and OpenGL turns off
+// a texture that doesn't have every size down to 1x1.
+static int	lastLevel;
+
 // 0-255 to 0-31, for each of 8 amounts of dither
 static byte	fiveBits[8][256];
 
@@ -1026,7 +1031,7 @@ static void R_FinishPage( page_t *page ) {
 	unsigned short	*out = page->packed;
 	int				level, size, x, y, i;
 
-	for ( level = 0, size = pageSize ; level <= MAX_LEVEL ; level++, size >>= 1 ) {
+	for ( level = 0, size = pageSize ; level <= lastLevel ; level++, size >>= 1 ) {
 		if ( level ) {
 			const unsigned	*from = (const unsigned *)in;
 			unsigned		*to = (unsigned *)( in + size * size * 4 * 4 );
@@ -1070,7 +1075,7 @@ static void R_UploadPage( const page_t *page ) {
 	const unsigned short	*packed = page->packed;
 	int						level, size;
 
-	for ( level = 0, size = pageSize ; level <= MAX_LEVEL ; level++, size >>= 1 ) {
+	for ( level = 0, size = pageSize ; level <= lastLevel ; level++, size >>= 1 ) {
 		if ( packed ) {
 			qglTexImage2D( GL_TEXTURE_2D, level, GL_RGB5_A1, size, size, 0, GL_RGBA,
 				GL_UNSIGNED_SHORT_5_5_5_1, packed );
@@ -1080,7 +1085,9 @@ static void R_UploadPage( const page_t *page ) {
 			pixels += size * size * 4;
 		}
 	}
-	qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, MAX_LEVEL );
+	if ( haveTextureMaxLevel ) {
+		qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, lastLevel );
+	}
 }
 
 /*
@@ -1266,6 +1273,13 @@ void R_BakeLight( world_t *world ) {
 	start = ri.Milliseconds();
 	R_IssuePendingRenderCommands();
 	R_TakeContext();
+
+	lastLevel = MAX_LEVEL;
+	if ( !haveTextureMaxLevel ) {
+		while ( pageSize >> lastLevel > 1 ) {
+			lastLevel++;
+		}
+	}
 
 	Com_Memset( skipped, 0, sizeof( skipped ) );
 	numSources = 0;

@@ -1,3 +1,17 @@
+# ioquake3 for the SGI O2
+
+**This is a separate project from the Octane/VPro version**, made from its commit 51f0da63. Changes here
+are only for the O2 (CRIME graphics, R5000), and don't go back to that one. What's different so far:
+
+- `./b` builds for the R5000 instead of the R12000.
+- Pre-lit walls (`r_bakeLight 1`) work on graphics without `GL_SGIS_texture_lod`, such as CRIME. They had
+  no textures before. `r_ext_texture_lod 0` acts like CRIME on other cards.
+- `./bench` measures what the O2 spends its time on.
+
+The rest of this file is from the Octane version, and its speeds and defaults are for that machine.
+
+---
+
 # ioquake3 for SGI IRIX
 
 Quake III Arena running natively on an SGI Octane: fullscreen, with sound, and drawing on the

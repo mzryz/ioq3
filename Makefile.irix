@@ -1,6 +1,6 @@
 # Native IRIX build of the client and dedicated server.  Needs GNU make.
 #
-#   gmake -f Makefile.irix                  MIPSpro (c99), tuned for R12000
+#   gmake -f Makefile.irix                  MIPSpro (c99), tuned for R5000 (O2)
 #   gmake -f Makefile.irix CC=gcc           GCC
 #   gmake -f Makefile.irix DEBUG=1          unoptimised, with symbols
 #   gmake -f Makefile.irix V=1              show full commands
@@ -27,7 +27,7 @@ ifeq ($(OS),IRIX)
   ifeq ($(origin CC),default)
     CC := c99
   endif
-  CPU ?= r12000
+  CPU ?= r5000
   ifneq (,$(findstring gcc,$(CC)))
     ARCHFLAGS := -mabi=n32 -march=$(CPU)
     OPT       := -O2 -fno-strict-aliasing -fsigned-char

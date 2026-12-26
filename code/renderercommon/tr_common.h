@@ -81,6 +81,7 @@ extern qboolean  textureFilterAnisotropic;
 extern int       maxAnisotropy;
 extern float     displayAspect;
 extern qboolean  haveClampToEdge;
+extern qboolean  haveTextureMaxLevel;	// GL_TEXTURE_MAX_LEVEL works
 
 //
 // cvars

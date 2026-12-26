@@ -643,6 +643,7 @@ static void GLimp_InitExtensions( void )
 	textureFilterAnisotropic = qfalse;
 	maxAnisotropy = 0;
 	haveClampToEdge = qfalse;
+	haveTextureMaxLevel = qfalse;
 
 	if( !r_allowExtensions->integer )
 	{
@@ -727,6 +728,16 @@ static void GLimp_InitExtensions( void )
 	}
 	else
 		ri.Printf( PRINT_ALL, "...GL_SGIS_texture_edge_clamp not found\n" );
+
+	// CRIME doesn't have this.  Setting it to 0 acts like CRIME on other cards
+	if( ri.Cvar_Get( "r_ext_texture_lod", "1", CVAR_ARCHIVE | CVAR_LATCH )->integer &&
+		( QGL_VERSION_ATLEAST( 1, 2 ) || GLimp_HaveExtension( extensions, "GL_SGIS_texture_lod" ) ) )
+	{
+		haveTextureMaxLevel = qtrue;
+		ri.Printf( PRINT_ALL, "...using GL_SGIS_texture_lod\n" );
+	}
+	else
+		ri.Printf( PRINT_ALL, "...not using GL_SGIS_texture_lod\n" );
 }
 
 /*
