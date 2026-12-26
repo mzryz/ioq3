@@ -46,6 +46,7 @@ typedef	struct sndBuffer_s {
 	short					sndChunk[SND_CHUNK_SIZE];
 	struct sndBuffer_s		*next;
     int						size;
+	int						peak;		// loudest sample, if it isn't compressed
 	adpcm_state_t			adpcm;
 } sndBuffer;
 
@@ -219,6 +220,7 @@ void		S_MixInBackground( int endtime );
 #endif
 
 extern cvar_t *s_testsound;
+extern cvar_t *s_fastMix;
 
 qboolean S_LoadSound( sfx_t *sfx );
 

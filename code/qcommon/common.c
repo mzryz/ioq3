@@ -2359,6 +2359,62 @@ void Com_Setenv_f(void)
         }
 }
 
+#if defined( USE_NATIVE_X11 ) && !defined( DEDICATED )
+/*
+==================
+Com_UpdateSettings
+
+Every setting is saved, changed or not, so whoever has used an older version, or
+brings their settings from another computer, would never get the defaults that suit
+the O2.  This puts them in place once.  com_o2Settings remembers that, so what's
+changed after that stays.  Only slower values are replaced.
+==================
+*/
+#define O2_SETTINGS		1		// one more to do this again, for a new list
+
+static qboolean Com_SlowerThan( const char *name, const char *value ) {
+	const char	*now = Cvar_VariableString( name );
+
+	if ( !strcmp( name, "r_mode" ) ) {
+		return atoi( now ) > 3 || atoi( now ) < 0;		// or a size of their own
+	}
+	if ( !strcmp( name, "r_textureMode" ) ) {
+		return !Q_stricmp( now, "GL_LINEAR_MIPMAP_LINEAR" );
+	}
+	if ( !strcmp( name, "r_subdivisions" ) || !strcmp( name, "r_lodbias" ) ) {
+		return atof( now ) < atof( value );
+	}
+	return atoi( now ) != atoi( value ) && ( strcmp( name, "r_bakeLight" ) || !atoi( now ) );
+}
+
+static void Com_UpdateSettings( void ) {
+	static const char *settings[][2] = {
+		{ "r_mode", "3" }, { "r_texturebits", "16" }, { "r_textureMode", "GL_LINEAR_MIPMAP_NEAREST" },
+		{ "r_subdivisions", "20" }, { "r_lodbias", "1" }, { "r_bakeLight", "-1" }, { "r_dynamiclight", "0" },
+		{ "cg_shadows", "0" }, { "cg_marks", "0" }, { "cg_brassTime", "0" }, { "cg_draw3dIcons", "0" }
+	};
+	int			i, changed = 0;
+
+	if ( Cvar_Get( "com_o2Settings", "0", CVAR_ARCHIVE )->integer >= O2_SETTINGS ) {
+		return;
+	}
+	for ( i = 0 ; i < ARRAY_LEN( settings ) ; i++ ) {
+		const char *name = settings[i][0], *value = settings[i][1];
+
+		// what isn't in the file gets the default anyway
+		if ( Cvar_Flags( name ) == CVAR_NONEXISTENT || !Com_SlowerThan( name, value ) ) {
+			continue;
+		}
+		if ( !changed++ ) {
+			Com_Printf( "These saved settings are slow on an O2, so they have been changed, this once:\n" );
+		}
+		Com_Printf( "  %s from %s to %s\n", name, Cvar_VariableString( name ), value );
+		Cvar_Set( name, value );
+	}
+	Cvar_Set( "com_o2Settings", va( "%d", O2_SETTINGS ) );
+}
+#endif
+
 /*
 ==================
 Com_ExecuteCfg
@@ -2377,6 +2433,9 @@ void Com_ExecuteCfg(void)
 		// skip the q3config.cfg and autoexec.cfg if "safe" is on the command line
 		Cbuf_ExecuteText(EXEC_NOW, "exec " Q3CONFIG_CFG "\n");
 		Cbuf_Execute();
+#if defined( USE_NATIVE_X11 ) && !defined( DEDICATED )
+		Com_UpdateSettings();
+#endif
 		Cbuf_ExecuteText(EXEC_NOW, "exec autoexec.cfg\n");
 		Cbuf_Execute();
 	}

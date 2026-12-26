@@ -8,7 +8,8 @@ are only for the O2 (CRIME graphics, R5000), and don't go back to that one. What
   no textures before. `r_ext_texture_lod 0` acts like CRIME on other cards.
 - `./bench` measures what the O2 spends its time on. `./bench quick` is for before and after a change.
 - Defaults for the O2: 640x480, pre-lit walls, 16-bit textures, simpler filtering, curves and models.
-  No player shadows, marks on walls, flying shells or 3D icons in the status bar.
+  No moving lights, player shadows, marks on walls, flying shells or 3D icons in the status bar.
+  Older saved settings are updated once.
 - Sound mixing takes less time, and sounds the same.
 - The colour depth of the screen is set in IRIX's display settings, under Valid Frame Buffer Configurations.
   With 32x32 the game always gets 24-bit colour, whatever `r_colorbits` is.
@@ -327,19 +328,27 @@ kind of graphics card, but only V12 has been tested.
 
 | Setting | Default | What it does |
 |---|---|---|
+| `s_fastMix` | 1 | Mixes left and right in one go, and leaves out what is below -60 dB. 0 mixes as before |
 | `s_alSpeed` | 22050 | Sample rate. Higher takes more processor time |
 | `s_alLatency` | 80 | Delay in milliseconds, from 20 to 150. Raise it if the sound crackles |
 
 ### Lighter graphics
 
-These make things faster by lowering the quality a little. Put them in `autoexec.cfg`, and leave
-out any you'd rather not have:
+The defaults already suit the O2: no moving lights, shadows, marks on walls, flying shells or 3D
+icons in the status bar, and simpler models and curves. To have any of that back, put it in
+`autoexec.cfg`:
 
-    seta r_picmip 1          // slightly softer textures (the default; 0 is sharpest)
-    seta r_lodbias 1         // simpler models
-    seta r_subdivisions 12   // less smooth curves
-    seta r_dynamiclight 0    // no light from rockets and explosions
-    seta cg_shadows 0        // no shadows
+    seta r_dynamiclight 1     // light from rockets and explosions
+    seta cg_shadows 1         // shadows under players
+    seta cg_marks 1           // bullet holes and scorches
+    seta cg_brassTime 2500    // flying shells
+    seta cg_draw3dIcons 1     // took the most time of these
+    seta r_lodbias 0          // detailed models
+    seta r_subdivisions 4     // smooth curves
+
+Saved settings win from the defaults. So the first time this version finds settings from an older
+one, or from another computer, it changes the slow ones, and lists them in the console. It only does
+that once: what you change afterwards stays. Keys, names, sound and mouse settings are left alone.
 
 ## Quirks
 

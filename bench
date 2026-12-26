@@ -8,7 +8,7 @@
 #   ./bench quick    2 short runs, for before and after a change, 4 minutes on the O2
 #   ./bench extras   what small extras cost: 7 short runs, 15 minutes on the O2
 #   ./bench load     a map without and with its finished walls on disk, 5 minutes on the O2
-#   ./bench sound    what sound costs with the best settings, 12 minutes on the O2
+#   ./bench sound    what sound costs with the best settings, 10 minutes on the O2
 #
 # It's full screen at 640x480: 3D at 1280x1024_72 made the desktop of the O2 this
 # was written on glitch, even with SGI's demos.  Best started over SSH, so that you
@@ -182,8 +182,8 @@ fi
 if [ $SET = sound ]; then
 	native best    $BEST
 	native nosound $BEST +set s_initsound 0
-	native nodoppler $BEST +set s_doppler 0
-	native half    $BEST +set s_alSpeed 11025
+	# the mixer as it was before
+	native oldmix  $BEST +set s_fastMix 0
 	profile prof
 	native prof    $BEST
 	unset IOQ3_PROFILE

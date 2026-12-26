@@ -596,6 +596,120 @@ void S_PaintChannelFromMuLaw( channel_t *ch, sfx_t *sc, int count, int sampleOff
 }
 
 /*
+===============================================================================
+
+FAST MIXING
+
+Left and right are added in one go, as the two halves of a 64-bit number, so there's
+only one multiplication for each sample.  That takes room to grow, so volumes have 6
+bits less here.  This is only for the usual kind of sound: mono, at its own pitch.
+
+A carry from one half to the other changes it by less than a thousandth of the
+smallest step that can be heard.
+
+===============================================================================
+*/
+
+typedef long long	pair_t;		// has to be laid out like portable_samplepair_t
+
+#ifdef Q3_BIG_ENDIAN
+#define PAIR( l, r )	( ( (pair_t)(l) << 32 ) + (r) )
+#else
+#define PAIR( l, r )	( ( (pair_t)(r) << 32 ) + (l) )
+#endif
+
+#define PACK_SHIFT		6
+#define UNPACK_SHIFT	( 8 - PACK_SHIFT )
+#define MOST_VOLUME		65535		// all together, or they could overflow
+#define INAUDIBLE		32			// 1/1000 of full scale, -60 dB
+
+static int	packedVolume;			// so far
+
+static void S_PaintPacked( const channel_t *ch, const sfx_t *sc, int count, int sampleOffset, int bufferOffset ) {
+	pair_t			*out = (pair_t *)( paintbuffer + bufferOffset );
+	const sndBuffer	*chunk = sc->soundData;
+	int				left = ( ch->leftvol * snd_vol + ( 1 << ( PACK_SHIFT - 1 ) ) ) >> PACK_SHIFT;
+	int				right = ( ch->rightvol * snd_vol + ( 1 << ( PACK_SHIFT - 1 ) ) ) >> PACK_SHIFT;
+	int				most = left > right ? left : right;
+	pair_t			volume = PAIR( left, right );
+
+	while ( sampleOffset >= SND_CHUNK_SIZE ) {
+		chunk = chunk->next;
+		sampleOffset -= SND_CHUNK_SIZE;
+		if ( !chunk ) {
+			chunk = sc->soundData;
+		}
+	}
+	while ( count > 0 ) {
+		const short	*in = chunk->sndChunk + sampleOffset;
+		int			run = SND_CHUNK_SIZE - sampleOffset, i;
+
+		if ( run > count ) {
+			run = count;
+		}
+		// many sounds end in near silence
+		if ( chunk->peak * most >= INAUDIBLE << ( 16 - PACK_SHIFT ) ) {
+			for ( i = 0 ; i < run ; i++ ) {
+				out[i] += in[i] * volume;
+			}
+		}
+		out += run;
+		count -= run;
+		sampleOffset = 0;
+		chunk = chunk->next;
+		if ( !chunk ) {
+			chunk = sc->soundData;
+		}
+	}
+}
+
+/*
+===================
+S_PaintOnce
+
+One of the channels.  qfalse if it isn't suitable for packing.
+===================
+*/
+static qboolean S_PaintOnce( channel_t *ch, qboolean loop, int end, qboolean packed ) {
+	sfx_t	*sc = ch->thesfx;
+	int		ltime = s_paintedtime, count, sampleOffset;
+
+	if ( packed ) {
+		int most = ( ( ch->leftvol > ch->rightvol ? ch->leftvol : ch->rightvol ) * snd_vol >> PACK_SHIFT ) + 1;
+
+		if ( sc->soundCompressionMethod || sc->soundChannels != 1 || ch->doppler || snd_vol < 0 ||
+			most > MOST_VOLUME - packedVolume ) {
+			return qfalse;
+		}
+		packedVolume += most;
+	}
+	// we might have to make two passes if it is a looping sound effect and the end
+	// of the sample is hit
+	do {
+		sampleOffset = loop ? ltime % sc->soundLength : ltime - ch->startSample;
+		count = end - ltime;
+		if ( sampleOffset + count > sc->soundLength ) {
+			count = sc->soundLength - sampleOffset;
+		}
+		if ( count > 0 ) {
+			if ( packed ) {
+				S_PaintPacked( ch, sc, count, sampleOffset, ltime - s_paintedtime );
+			} else if ( sc->soundCompressionMethod == 1 ) {
+				S_PaintChannelFromADPCM( ch, sc, count, sampleOffset, ltime - s_paintedtime );
+			} else if ( sc->soundCompressionMethod == 2 ) {
+				S_PaintChannelFromWavelet( ch, sc, count, sampleOffset, ltime - s_paintedtime );
+			} else if ( sc->soundCompressionMethod == 3 ) {
+				S_PaintChannelFromMuLaw( ch, sc, count, sampleOffset, ltime - s_paintedtime );
+			} else {
+				S_PaintChannelFrom16( ch, sc, count, sampleOffset, ltime - s_paintedtime );
+			}
+			ltime += count;
+		}
+	} while ( loop && ltime < end );
+	return qtrue;
+}
+
+/*
 ===================
 S_PaintChannels
 ===================
@@ -604,10 +718,8 @@ void S_PaintChannels( int endtime ) {
 	int 	i;
 	int 	end;
 	int 	stream;
-	channel_t *ch;
-	sfx_t	*sc;
-	int		ltime, count;
-	int		sampleOffset;
+	int		pass;
+	qboolean	painted[2 * MAX_CHANNELS];
 
 	if(s_muted->integer)
 		snd_vol = 0;
@@ -623,9 +735,33 @@ void S_PaintChannels( int endtime ) {
 			end = s_paintedtime + PAINTBUFFER_SIZE;
 		}
 
-		// clear the paint buffer and mix any raw samples...
+		// clear the paint buffer
 		// Only what is used: all of it is as large as the cache of an R5000
 		Com_Memset(paintbuffer, 0, (end - s_paintedtime) * sizeof (paintbuffer[0]));
+
+		// first the channels that can be packed, then the others
+		Com_Memset( painted, 0, sizeof( painted ) );
+		packedVolume = 0;
+		for ( pass = s_fastMix->integer ? 0 : 1 ; pass < 2 ; pass++ ) {
+			for ( i = 0 ; i < MAX_CHANNELS + numLoopChannels ; i++ ) {
+				qboolean	loop = i >= MAX_CHANNELS;
+				channel_t	*ch = loop ? &loop_channels[i - MAX_CHANNELS] : &s_channels[i];
+
+				if ( painted[i] || !ch->thesfx || ( !ch->leftvol && !ch->rightvol ) ||
+					!ch->thesfx->soundData || !ch->thesfx->soundLength ) {
+					continue;
+				}
+				painted[i] = S_PaintOnce( ch, loop, end, pass == 0 );
+			}
+			if ( pass == 0 && packedVolume ) {
+				for ( i = 0 ; i < end - s_paintedtime ; i++ ) {
+					paintbuffer[i].left >>= UNPACK_SHIFT;
+					paintbuffer[i].right >>= UNPACK_SHIFT;
+				}
+			}
+		}
+
+		// mix any raw samples
 		for (stream = 0; stream < MAX_RAW_STREAMS; stream++) {
 			if ( s_rawend[stream] >= s_paintedtime ) {
 				// copy from the streaming sound source
@@ -637,78 +773,6 @@ void S_PaintChannels( int endtime ) {
 					paintbuffer[i-s_paintedtime].right += rawsamples[s].right;
 				}
 			}
-		}
-
-		// paint in the channels.
-		ch = s_channels;
-		for ( i = 0; i < MAX_CHANNELS ; i++, ch++ ) {		
-			if ( !ch->thesfx || (ch->leftvol<0.25 && ch->rightvol<0.25 )) {
-				continue;
-			}
-
-			ltime = s_paintedtime;
-			sc = ch->thesfx;
-
-			if (sc->soundData==NULL || sc->soundLength==0) {
-				continue;
-			}
-
-			sampleOffset = ltime - ch->startSample;
-			count = end - ltime;
-			if ( sampleOffset + count > sc->soundLength ) {
-				count = sc->soundLength - sampleOffset;
-			}
-
-			if ( count > 0 ) {	
-				if( sc->soundCompressionMethod == 1) {
-					S_PaintChannelFromADPCM		(ch, sc, count, sampleOffset, ltime - s_paintedtime);
-				} else if( sc->soundCompressionMethod == 2) {
-					S_PaintChannelFromWavelet	(ch, sc, count, sampleOffset, ltime - s_paintedtime);
-				} else if( sc->soundCompressionMethod == 3) {
-					S_PaintChannelFromMuLaw	(ch, sc, count, sampleOffset, ltime - s_paintedtime);
-				} else {
-					S_PaintChannelFrom16		(ch, sc, count, sampleOffset, ltime - s_paintedtime);
-				}
-			}
-		}
-
-		// paint in the looped channels.
-		ch = loop_channels;
-		for ( i = 0; i < numLoopChannels ; i++, ch++ ) {		
-			if ( !ch->thesfx || (!ch->leftvol && !ch->rightvol )) {
-				continue;
-			}
-
-			ltime = s_paintedtime;
-			sc = ch->thesfx;
-
-			if (sc->soundData==NULL || sc->soundLength==0) {
-				continue;
-			}
-			// we might have to make two passes if it
-			// is a looping sound effect and the end of
-			// the sample is hit
-			do {
-				sampleOffset = (ltime % sc->soundLength);
-
-				count = end - ltime;
-				if ( sampleOffset + count > sc->soundLength ) {
-					count = sc->soundLength - sampleOffset;
-				}
-
-				if ( count > 0 ) {	
-					if( sc->soundCompressionMethod == 1) {
-						S_PaintChannelFromADPCM		(ch, sc, count, sampleOffset, ltime - s_paintedtime);
-					} else if( sc->soundCompressionMethod == 2) {
-						S_PaintChannelFromWavelet	(ch, sc, count, sampleOffset, ltime - s_paintedtime);
-					} else if( sc->soundCompressionMethod == 3) {
-						S_PaintChannelFromMuLaw		(ch, sc, count, sampleOffset, ltime - s_paintedtime);
-					} else {
-						S_PaintChannelFrom16		(ch, sc, count, sampleOffset, ltime - s_paintedtime);
-					}
-					ltime += count;
-				}
-			} while ( ltime < end);
 		}
 
 		// transfer out according to DMA format

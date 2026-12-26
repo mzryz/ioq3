@@ -83,8 +83,33 @@ cvar_t		*s_testsound;
 cvar_t		*s_show;
 cvar_t		*s_mixahead;
 cvar_t		*s_mixPreStep;
+cvar_t		*s_fastMix;
 
 static loopSound_t		loopSounds[MAX_GENTITIES];
+
+// One bit for each loopSounds that is active.  Only a few are, and looking at all of
+// them every frame takes a while.
+static unsigned			loopBits[( MAX_GENTITIES + 31 ) / 32];
+
+#define S_MARK_LOOP( i )	( loopBits[(i) >> 5] |= 1u << ( (i) & 31 ) )
+#define S_UNMARK_LOOP( i )	( loopBits[(i) >> 5] &= ~( 1u << ( (i) & 31 ) ) )
+
+// The first one from i on that is active, or MAX_GENTITIES
+static int S_NextLoop( int i ) {
+	while ( i < MAX_GENTITIES ) {
+		unsigned bits = loopBits[i >> 5] >> ( i & 31 );
+
+		if ( bits ) {
+			while ( !( bits & 1 ) ) {
+				bits >>= 1;
+				i++;
+			}
+			return i;
+		}
+		i = ( i | 31 ) + 1;
+	}
+	return MAX_GENTITIES;
+}
 static	channel_t		*freelist = NULL;
 
 int						s_rawend[MAX_RAW_STREAMS];
@@ -703,6 +728,7 @@ void S_Base_ClearSoundBuffer( void ) {
 
 	// stop looping sounds
 	Com_Memset(loopSounds, 0, MAX_GENTITIES*sizeof(loopSound_t));
+	Com_Memset(loopBits, 0, sizeof(loopBits));
 	Com_Memset(loop_channels, 0, MAX_CHANNELS*sizeof(channel_t));
 	numLoopChannels = 0;
 
@@ -747,6 +773,7 @@ continuous looping sounds are added each frame
 
 void S_Base_StopLoopingSound(int entityNum) {
 	loopSounds[entityNum].active = qfalse;
+	S_UNMARK_LOOP( entityNum );
 //	loopSounds[entityNum].sfx = 0;
 	loopSounds[entityNum].kill = qfalse;
 }
@@ -759,7 +786,7 @@ S_ClearLoopingSounds
 */
 void S_Base_ClearLoopingSounds( qboolean killall ) {
 	int i;
-	for ( i = 0 ; i < MAX_GENTITIES ; i++) {
+	for ( i = 0 ; ( i = S_NextLoop( i ) ) < MAX_GENTITIES ; i++) {
 		if (killall || loopSounds[i].kill == qtrue || (loopSounds[i].sfx && loopSounds[i].sfx->soundLength == 0)) {
 			S_Base_StopLoopingSound(i);
 		}
@@ -800,6 +827,7 @@ void S_Base_AddLoopingSound( int entityNum, const vec3_t origin, const vec3_t ve
 	VectorCopy( origin, loopSounds[entityNum].origin );
 	VectorCopy( velocity, loopSounds[entityNum].velocity );
 	loopSounds[entityNum].active = qtrue;
+	S_MARK_LOOP( entityNum );
 	loopSounds[entityNum].kill = qtrue;
 	loopSounds[entityNum].doppler = qfalse;
 	loopSounds[entityNum].oldDopplerScale = 1.0;
@@ -863,6 +891,7 @@ void S_Base_AddRealLoopingSound( int entityNum, const vec3_t origin, const vec3_
 	VectorCopy( velocity, loopSounds[entityNum].velocity );
 	loopSounds[entityNum].sfx = sfx;
 	loopSounds[entityNum].active = qtrue;
+	S_MARK_LOOP( entityNum );
 	loopSounds[entityNum].kill = qfalse;
 	loopSounds[entityNum].doppler = qfalse;
 }
@@ -891,7 +920,7 @@ void S_AddLoopSounds (void) {
 	time = Com_Milliseconds();
 
 	loopFrame++;
-	for ( i = 0 ; i < MAX_GENTITIES ; i++) {
+	for ( i = 0 ; ( i = S_NextLoop( i ) ) < MAX_GENTITIES ; i++) {
 		loop = &loopSounds[i];
 		if ( !loop->active || loop->mergeFrame == loopFrame ) {
 			continue;	// already merged into an earlier sound
@@ -905,7 +934,7 @@ void S_AddLoopSounds (void) {
 
 		loop->sfx->lastTimeUsed = time;
 
-		for (j=(i+1); j< MAX_GENTITIES ; j++) {
+		for ( j = i + 1 ; ( j = S_NextLoop( j ) ) < MAX_GENTITIES ; j++) {
 			loop2 = &loopSounds[j];
 			if ( !loop2->active || loop2->doppler || loop2->sfx != loop->sfx) {
 				continue;
@@ -1615,6 +1644,7 @@ qboolean S_Base_Init( soundInterface_t *si ) {
 
 	s_mixahead = Cvar_Get ("s_mixahead", "0.2", CVAR_ARCHIVE);
 	s_mixPreStep = Cvar_Get ("s_mixPreStep", "0.05", CVAR_ARCHIVE);
+	s_fastMix = Cvar_Get ("s_fastMix", "1", CVAR_ARCHIVE);
 	s_show = Cvar_Get ("s_show", "0", CVAR_CHEAT);
 	s_testsound = Cvar_Get ("s_testsound", "0", CVAR_CHEAT);
 

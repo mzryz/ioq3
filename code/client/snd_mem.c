@@ -153,9 +153,13 @@ static int ResampleSfx( sfx_t *sfx, int channels, int inrate, int inwidth, int s
 					chunk->next = newchunk;
 				}
 				chunk = newchunk;
+				chunk->peak = 0;
 			}
 
 			chunk->sndChunk[part] = sample;
+			if ( abs( (short)sample ) > chunk->peak ) {
+				chunk->peak = abs( (short)sample );
+			}
 		}
 	}
 
