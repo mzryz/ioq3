@@ -1,7 +1,11 @@
 #!/bin/ksh
 # Rebuild, then replay the same recorded match (demo "four") with different
 # settings and report the frame rates.  Nothing waits for the monitor, so the
-# window stays still or black.  The O2 needs a few minutes for each of the 9 runs.
+# screen stays black.  The O2 needs about 5 minutes for each of the 7 runs.
+#
+# It's full screen at 640x480: 3D at 1280x1024_72 made the desktop of the O2 this
+# was written on glitch, even with SGI's demos.  Best started over SSH, so that you
+# can see the results and press Ctrl+C.
 cd `dirname $0` || exit 1
 umask 022
 HERE=`pwd`
@@ -15,20 +19,29 @@ if [ ! -f "$Q3/baseq3/pak0.pk3" ]; then
 	echo "No baseq3/pak0.pk3 in ~/.ioquake3 or ~/.q3a.  Set Q3 to where your Quake 3 files are."
 	exit 1
 fi
-LIMIT=${LIMIT:-600}
+LIMIT=${LIMIT:-900}
 DISPLAY=${SCREEN:-:0}
 export DISPLAY
 # without a compiler, measure what's already built
 [ -x /usr/bin/c99 ] || NOBUILD=1
 [ -n "$NOBUILD" ] || ./b || exit 1
 mkdir -p $OUT || exit 1
+rm -f $OUT/*.log $OUT/*.prof
 
-ARGS="+set fs_basepath $Q3 +set com_introplayed 1 +set r_fullscreen 0 +set r_mode 3 +set com_maxfps 0 +set r_fastsky 0 +set cg_draw2D 1 +set cg_drawGun 1 +set cg_simpleItems 0 +set cg_shadows 1 +set cg_marks 1 +set timedemo 1 +set nextdemo quit"
+ARGS="+set fs_basepath $Q3 +set com_introplayed 1 +set r_fullscreen 1 +set r_videoSwitch 1 +set r_mode 3 +set com_maxfps 0 +set r_fastsky 0 +set cg_draw2D 1 +set cg_drawGun 1 +set cg_simpleItems 0 +set cg_shadows 1 +set cg_marks 1 +set timedemo 1 +set nextdemo quit"
 
 # watch PID NAME
 watch() {
 	n=0
 	while kill -0 $1 2>/dev/null; do
+		# the picture is set up by now, so did the video output change?
+		if grep "MODE: " $OUT/$2.log >/dev/null 2>&1 && grep "video output is 640x480" $OUT/$2.log >/dev/null 2>&1; then
+			:
+		elif grep "MODE: " $OUT/$2.log >/dev/null 2>&1; then
+			echo "  $2: the screen didn't switch to 640x480, so stopping here.  See $OUT/$2.log"
+			kill $1; sleep 3; kill -9 $1 2>/dev/null
+			exit 1
+		fi
 		if [ $n -ge $LIMIT ]; then
 			echo "  $2: still going after $LIMIT seconds, stopping it"
 			kill $1; sleep 3; kill -9 $1 2>/dev/null
@@ -71,17 +84,15 @@ profile() {
 BASE="+set r_smp 0 +set s_mixThread 0 +set r_bakeLight 0 +set r_vertexLight 0 +set r_textureMode GL_LINEAR_MIPMAP_LINEAR +set r_dynamiclight 1"
 
 native base      $BASE
-native small     $BASE +set r_mode 0
+native baked     $BASE +set r_bakeLight 1
+# a quarter of the pixels, inside the same 640x480
+native small     $BASE +set cg_viewsize 50
 native nodraw    $BASE +set r_norefresh 1
 native nosound   $BASE +set s_initsound 0
-native baked     $BASE +set r_bakeLight 1
 native bilinear  $BASE +set r_textureMode GL_LINEAR_MIPMAP_NEAREST
-native vertex    $BASE +set r_vertexLight 1
-# everything that should help, without making the light uglier
-FAST="$BASE +set r_bakeLight 1 +set r_textureMode GL_LINEAR_MIPMAP_NEAREST +set r_dynamiclight 0"
-native fast      $FAST
-profile fast-prof
-native fast-prof $FAST
+# everything that should help, and which functions use the time
+profile fast
+native fast      $BASE +set r_bakeLight 1 +set r_textureMode GL_LINEAR_MIPMAP_NEAREST +set r_dynamiclight 0
 unset IOQ3_PROFILE
 chmod -R a+rX $OUT
 echo "DONE"
