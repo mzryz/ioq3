@@ -124,7 +124,7 @@ static void Preferences_Event( void* ptr, int notification ) {
 
 	case ID_EJECTINGBRASS:
 		if ( s_preferences.brass.curvalue )
-			trap_Cvar_Reset( "cg_brassTime" );
+			trap_Cvar_SetValue( "cg_brassTime", 2500 );	// the default is off
 		else
 			trap_Cvar_SetValue( "cg_brassTime", 0 );
 		break;

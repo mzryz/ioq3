@@ -6,6 +6,7 @@
 #   ./bench          where the time goes: 7 runs, 40 minutes on the O2
 #   ./bench draw     ways to draw: 11 short runs, 15 minutes on the O2
 #   ./bench quick    2 short runs, for before and after a change, 4 minutes on the O2
+#   ./bench extras   what small extras cost: 7 short runs, 15 minutes on the O2
 #
 # It's full screen at 640x480: 3D at 1280x1024_72 made the desktop of the O2 this
 # was written on glitch, even with SGI's demos.  Best started over SSH, so that you
@@ -17,8 +18,9 @@ SET=${1:-all}
 case $SET in
 	all)  OUT=$HERE/bench-results; DEMO=four; LAST=fast;;
 	draw) OUT=$HERE/bench-results/draw; DEMO=four; LAST=nodraw;;
-	quick) OUT=$HERE/bench-results/quick; DEMO=four; LAST=fast;;
-	*)    echo "Usage: ./bench [all|draw|quick]"; exit 1;;
+	quick) OUT=$HERE/bench-results/quick; DEMO=four; LAST=best;;
+	extras) OUT=$HERE/bench-results/extras; DEMO=four; LAST=again;;
+	*)    echo "Usage: ./bench [all|draw|quick|extras]"; exit 1;;
 esac
 # only the start of "four", if it's there.  It's part of the game, so not in git
 SHORT=$HERE/short.dm_68
@@ -136,19 +138,37 @@ profile() {
 }
 
 # Where does the time go?  Each run changes one thing from "base".
-BASE="+set r_smp 0 +set s_mixThread 0 +set r_bakeLight 0 +set r_vertexLight 0 +set r_textureMode GL_LINEAR_MIPMAP_LINEAR +set r_dynamiclight 1 +set r_texturebits 0 +set r_lodbias 0 +set r_subdivisions 4"
+EXTRAS="+set cg_shadows 1 +set cg_marks 1 +set cg_brassTime 2500 +set cg_draw3dIcons 1"
+NOEXTRAS="+set cg_shadows 0 +set cg_marks 0 +set cg_brassTime 0 +set cg_draw3dIcons 0"
+BASE="+set r_smp 0 +set s_mixThread 0 +set r_bakeLight 0 +set r_vertexLight 0 +set r_textureMode GL_LINEAR_MIPMAP_LINEAR +set r_dynamiclight 1 +set r_texturebits 0 +set r_lodbias 0 +set r_subdivisions 4 $EXTRAS"
 
 
 if [ $SET = quick ]; then
 	native base      $BASE
 	# the defaults for the O2, but without the moving lights
-	native fast      $BASE +set r_bakeLight 1 +set r_textureMode GL_LINEAR_MIPMAP_NEAREST +set r_dynamiclight 0 +set r_texturebits 16 +set r_lodbias 1 +set r_subdivisions 20
+	native best      +set r_bakeLight 1 +set r_textureMode GL_LINEAR_MIPMAP_NEAREST +set r_dynamiclight 0 +set r_texturebits 16 +set r_lodbias 1 +set r_subdivisions 20 $NOEXTRAS
 	chmod -R a+rX $OUT
 	# all of them are kept in one file, to compare
-	for name in base fast; do
+	for name in base best; do
 		echo "`date` $name `grep 'Using visual' $OUT/$name.log | tail -1` `grep 'frames.*seconds.*fps' $OUT/$name.log`" >> $OUT/history
 	done
 	echo; cat $OUT/history
+	echo "DONE"
+	exit 0
+fi
+
+if [ $SET = extras ]; then
+	# like "fast" in the quick set, with nothing twice, as there's a limit
+	FAST="+set r_bakeLight 1 +set r_textureMode GL_LINEAR_MIPMAP_NEAREST +set r_dynamiclight 0 +set r_texturebits 16 +set r_lodbias 1 +set r_subdivisions 20 $EXTRAS"
+	native fast       $FAST
+	native noshadows  $FAST +set cg_shadows 0
+	native nomarks    $FAST +set cg_marks 0
+	native noshells   $FAST +set cg_brassTime 0
+	native no3dicons  $FAST +set cg_draw3dIcons 0
+	native none       $FAST $NOEXTRAS
+	# the same as the first, to see how much it varies by itself
+	native again      $FAST
+	chmod -R a+rX $OUT
 	echo "DONE"
 	exit 0
 fi

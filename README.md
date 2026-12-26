@@ -8,6 +8,7 @@ are only for the O2 (CRIME graphics, R5000), and don't go back to that one. What
   no textures before. `r_ext_texture_lod 0` acts like CRIME on other cards.
 - `./bench` measures what the O2 spends its time on. `./bench quick` is for before and after a change.
 - Defaults for the O2: 640x480, pre-lit walls, 16-bit textures, simpler filtering, curves and models.
+  No player shadows, marks on walls, flying shells or 3D icons in the status bar.
 - Sound mixing takes less time, and sounds the same.
 - The colour depth of the screen is set in IRIX's display settings, under Valid Frame Buffer Configurations.
   With 32x32 the game always gets 24-bit colour, whatever `r_colorbits` is.
