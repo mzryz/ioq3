@@ -1238,12 +1238,15 @@ static int R_MakePages( area_t *areas, int numAreas, int numPages, qboolean deep
 R_CardSuitsBaking
 
 VPro calls itself VPRO/<revision>/<megabytes>.  V8 and V12 have 128, V6 and V10 only
-have 32, which isn't nearly enough.
+have 32, which isn't nearly enough.  The O2 (CRIME) keeps textures in main memory.
 ================
 */
 static qboolean R_CardSuitsBaking( void ) {
 	const char	*name = glConfig.renderer_string, *megs = strrchr( name, '/' );
 
+	if ( !Q_stricmp( name, "CRIME" ) ) {
+		return qtrue;
+	}
 	return !Q_stricmpn( name, "VPRO/", 5 ) && megs && atoi( megs + 1 ) >= 128;
 }
 

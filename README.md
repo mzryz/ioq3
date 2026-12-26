@@ -6,7 +6,11 @@ are only for the O2 (CRIME graphics, R5000), and don't go back to that one. What
 - `./b` builds for the R5000 instead of the R12000.
 - Pre-lit walls (`r_bakeLight 1`) work on graphics without `GL_SGIS_texture_lod`, such as CRIME. They had
   no textures before. `r_ext_texture_lod 0` acts like CRIME on other cards.
-- `./bench` measures what the O2 spends its time on.
+- `./bench` measures what the O2 spends its time on. `./bench quick` is for before and after a change.
+- Defaults for the O2: 640x480, pre-lit walls, 16-bit textures, simpler filtering, curves and models.
+- Sound mixing takes less time, and sounds the same.
+- The colour depth of the screen is set in IRIX's display settings, under Valid Frame Buffer Configurations.
+  With 32x32 the game always gets 24-bit colour, whatever `r_colorbits` is.
 
 The rest of this file is from the Octane version, and its speeds and defaults are for that machine.
 

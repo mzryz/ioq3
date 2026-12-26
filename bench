@@ -5,6 +5,7 @@
 #
 #   ./bench          where the time goes: 7 runs, 40 minutes on the O2
 #   ./bench draw     ways to draw: 11 short runs, 15 minutes on the O2
+#   ./bench quick    2 short runs, for before and after a change, 4 minutes on the O2
 #
 # It's full screen at 640x480: 3D at 1280x1024_72 made the desktop of the O2 this
 # was written on glitch, even with SGI's demos.  Best started over SSH, so that you
@@ -16,11 +17,12 @@ SET=${1:-all}
 case $SET in
 	all)  OUT=$HERE/bench-results; DEMO=four; LAST=fast;;
 	draw) OUT=$HERE/bench-results/draw; DEMO=four; LAST=nodraw;;
-	*)    echo "Usage: ./bench [all|draw]"; exit 1;;
+	quick) OUT=$HERE/bench-results/quick; DEMO=four; LAST=fast;;
+	*)    echo "Usage: ./bench [all|draw|quick]"; exit 1;;
 esac
 # only the start of "four", if it's there.  It's part of the game, so not in git
 SHORT=$HERE/short.dm_68
-[ $SET = draw -a -f $SHORT ] && DEMO=short
+[ $SET != all -a -f $SHORT ] && DEMO=short
 BIN=${BIN:-$HERE/build/IRIX/ioquake3}
 # Where the game's files are: Q3 if it's set, or the first of these that has them
 for Q3 in "$Q3" $HOME/.ioquake3 $HOME/.q3a; do
@@ -42,7 +44,8 @@ if grep 'frames.*seconds.*fps' $OUT/$LAST.log >/dev/null 2>&1; then
 	rm -f $OUT/*.log $OUT/*.prof $OUT/*.times
 fi
 
-ARGS="+set fs_basepath $Q3 +set com_introplayed 1 +set r_fullscreen 1 +set r_videoSwitch 1 +set r_mode 3 +set com_maxfps 0 +set r_fastsky 0 +set cg_draw2D 1 +set cg_drawGun 1 +set cg_simpleItems 0 +set cg_shadows 1 +set cg_marks 1 +set timedemo 1 +set nextdemo quit"
+# The game ignores all but the first 32 commands, so leave out what is the default anyway
+ARGS="+set fs_basepath $Q3 +set com_introplayed 1 +set r_fullscreen 1 +set r_videoSwitch 1 +set r_mode 3 +set com_maxfps 0 +set timedemo 1 +set nextdemo quit"
 
 # endgame PID: it only notices between frames, and loading takes a while
 endgame() {
@@ -92,6 +95,16 @@ run() {
 		mkdir -p $OUT/$name/baseq3/demos
 		cp $SHORT $OUT/$name/baseq3/demos/
 	fi
+	# left by a game that was killed, it brings up a question about safe settings
+	rm -f $OUT/$name/baseq3/*.pid $OUT/$name/*.pid
+	given=0
+	for word in $ARGS "$@"; do
+		case $word in +*) given=`expr $given + 1`;; esac
+	done
+	if [ $given -gt 29 ]; then
+		echo "  $name: too many settings, the game would ignore some"
+		exit 1
+	fi
 	started=$SECONDS
 	$BIN $ARGS +set fs_homepath $OUT/$name +set r_noSwap 1 "$@" +demo $DEMO > $OUT/$name.log 2>&1 &
 	watch $! $name
@@ -123,8 +136,22 @@ profile() {
 }
 
 # Where does the time go?  Each run changes one thing from "base".
-BASE="+set r_smp 0 +set s_mixThread 0 +set r_bakeLight 0 +set r_vertexLight 0 +set r_textureMode GL_LINEAR_MIPMAP_LINEAR +set r_dynamiclight 1"
+BASE="+set r_smp 0 +set s_mixThread 0 +set r_bakeLight 0 +set r_vertexLight 0 +set r_textureMode GL_LINEAR_MIPMAP_LINEAR +set r_dynamiclight 1 +set r_texturebits 0 +set r_lodbias 0 +set r_subdivisions 4"
 
+
+if [ $SET = quick ]; then
+	native base      $BASE
+	# the defaults for the O2, but without the moving lights
+	native fast      $BASE +set r_bakeLight 1 +set r_textureMode GL_LINEAR_MIPMAP_NEAREST +set r_dynamiclight 0 +set r_texturebits 16 +set r_lodbias 1 +set r_subdivisions 20
+	chmod -R a+rX $OUT
+	# all of them are kept in one file, to compare
+	for name in base fast; do
+		echo "`date` $name `grep 'Using visual' $OUT/$name.log | tail -1` `grep 'frames.*seconds.*fps' $OUT/$name.log`" >> $OUT/history
+	done
+	echo; cat $OUT/history
+	echo "DONE"
+	exit 0
+fi
 
 if [ $SET = draw ]; then
 	native strips    $BASE +set r_primitives 1

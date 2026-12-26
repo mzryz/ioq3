@@ -110,26 +110,17 @@ short*   snd_out;
 
 void S_WriteLinearBlastStereo16 (void)
 {
-	int		i;
-	int		val;
+	// copies, as the compiler has to assume that writing sound could change these
+	const int	*in = snd_p;
+	short		*out = snd_out;
+	int			i, val, num = snd_linear_count;
 
-	for (i=0 ; i<snd_linear_count ; i+=2)
+	for (i=0 ; i<num ; i++)
 	{
-		val = snd_p[i]>>8;
-		if (val > 0x7fff)
-			snd_out[i] = 0x7fff;
-		else if (val < -32768)
-			snd_out[i] = -32768;
-		else
-			snd_out[i] = val;
-
-		val = snd_p[i+1]>>8;
-		if (val > 0x7fff)
-			snd_out[i+1] = 0x7fff;
-		else if (val < -32768)
-			snd_out[i+1] = -32768;
-		else
-			snd_out[i+1] = val;
+		val = in[i]>>8;
+		if (val != (short)val)
+			val = val > 0 ? 0x7fff : -32768;
+		out[i] = val;
 	}
 }
 
@@ -368,20 +359,40 @@ static void S_PaintChannelFrom16_scalar( channel_t *ch, const sfx_t *sc, int cou
 	if (!ch->doppler || ch->dopplerScale==1.0f) {
 		leftvol = ch->leftvol*snd_vol;
 		rightvol = ch->rightvol*snd_vol;
-		samples = chunk->sndChunk;
-		for ( i=0 ; i<count ; i++ ) {
-			data  = samples[sampleOffset++];
-			samp[i].left += (data * leftvol)>>8;
 
-			if ( sc->soundChannels == 2 ) {
-				data = samples[sampleOffset++];
+		// as much as there is in each chunk, so that the inner loops are simple
+		while ( count > 0 ) {
+			const short	*in = chunk->sndChunk + sampleOffset;
+			int			run = ( SND_CHUNK_SIZE - sampleOffset ) / sc->soundChannels;
+			int			*out = &samp->left;
+
+			if ( run > count ) {
+				run = count;
 			}
-			samp[i].right += (data * rightvol)>>8;
-
-			if (sampleOffset == SND_CHUNK_SIZE) {
-				chunk = chunk->next;
-				samples = chunk->sndChunk;
-				sampleOffset = 0;
+			if ( sc->soundChannels == 2 ) {
+				for ( i = 0 ; i < run ; i++, in += 2, out += 2 ) {
+					out[0] += ( in[0] * leftvol ) >> 8;
+					out[1] += ( in[1] * rightvol ) >> 8;
+				}
+			} else if ( leftvol == rightvol ) {
+				for ( i = 0 ; i < run ; i++, out += 2 ) {
+					data = ( in[i] * leftvol ) >> 8;
+					out[0] += data;
+					out[1] += data;
+				}
+			} else {
+				for ( i = 0 ; i < run ; i++, out += 2 ) {
+					data = in[i];
+					out[0] += ( data * leftvol ) >> 8;
+					out[1] += ( data * rightvol ) >> 8;
+				}
+			}
+			samp += run;
+			count -= run;
+			sampleOffset = 0;
+			chunk = chunk->next;
+			if ( !chunk ) {
+				chunk = sc->soundData;
 			}
 		}
 	} else {
@@ -416,6 +427,12 @@ static void S_PaintChannelFrom16_scalar( channel_t *ch, const sfx_t *sc, int cou
 					fdata[0] += samples[j&(SND_CHUNK_SIZE-1)];
 					fdata[1] += samples[j&(SND_CHUNK_SIZE-1)];
 				}
+			}
+			if ( boff - aoff == sc->soundChannels ) {
+				// the usual case, without the slow divisions
+				samp[i].left += fdata[0] * ( fleftvol * ( 1.0f / 256 ) );
+				samp[i].right += fdata[1] * ( frightvol * ( 1.0f / 256 ) );
+				continue;
 			}
 			fdiv = 256 * (boff-aoff) / sc->soundChannels;
 			samp[i].left += (fdata[0] * fleftvol)/fdiv;
@@ -607,7 +624,8 @@ void S_PaintChannels( int endtime ) {
 		}
 
 		// clear the paint buffer and mix any raw samples...
-		Com_Memset(paintbuffer, 0, sizeof (paintbuffer));
+		// Only what is used: all of it is as large as the cache of an R5000
+		Com_Memset(paintbuffer, 0, (end - s_paintedtime) * sizeof (paintbuffer[0]));
 		for (stream = 0; stream < MAX_RAW_STREAMS; stream++) {
 			if ( s_rawend[stream] >= s_paintedtime ) {
 				// copy from the streaming sound source
