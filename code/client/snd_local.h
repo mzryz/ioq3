@@ -178,6 +178,13 @@ void	SNDDMA_BeginPainting (void);
 
 void	SNDDMA_Submit(void);
 
+#ifdef USE_NATIVE_X11
+// an output for the music alone, 16 bits and stereo at dma.speed
+int		SNDDMA_MusicRoom( void );		// frames it can take now, -1 if there is no such output
+void	SNDDMA_WriteMusic( const short *frames, int count );
+void	SNDDMA_StopMusic( void );		// at once, with what's still waiting
+#endif
+
 #ifdef USE_VOIP
 void SNDDMA_StartCapture(void);
 int SNDDMA_AvailableCaptureSamples(void);

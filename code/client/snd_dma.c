@@ -82,6 +82,9 @@ static	sfx_t		*sfxHash[LOOP_HASH];
 cvar_t		*s_testsound;
 cvar_t		*s_show;
 cvar_t		*s_mixahead;
+#ifdef USE_NATIVE_X11
+static cvar_t	*s_musicOutput;		// music goes to an output of its own
+#endif
 cvar_t		*s_mixPreStep;
 cvar_t		*s_fastMix;
 
@@ -735,6 +738,9 @@ void S_Base_ClearSoundBuffer( void ) {
 	S_ChannelSetup();
 
 	Com_Memset(s_rawend, '\0', sizeof (s_rawend));
+#ifdef USE_NATIVE_X11
+	SNDDMA_StopMusic();
+#endif
 
 	if (dma.samplebits == 8)
 		clear = 0x80;
@@ -1441,6 +1447,9 @@ void S_Base_StopBackgroundTrack( void ) {
 	S_CodecCloseStream(s_backgroundStream);
 	s_backgroundStream = NULL;
 	s_rawend[0] = 0;
+#ifdef USE_NATIVE_X11
+	SNDDMA_StopMusic();
+#endif
 }
 
 /*
@@ -1491,8 +1500,86 @@ void S_Base_StartBackgroundTrack( const char *intro, const char *loop ){
 
 	Q_strncpyz( s_backgroundLoop, loop, sizeof( s_backgroundLoop ) );
 
+#ifdef USE_NATIVE_X11
+	SNDDMA_StopMusic();
+#endif
 	S_OpenBackgroundStream( intro );
 }
+
+#ifdef USE_NATIVE_X11
+/*
+======================
+S_QueueMusic
+
+Fills up the output that is for music only.  qfalse if it has to be mixed with the
+rest instead.
+======================
+*/
+static qboolean S_QueueMusic( void ) {
+	short	raw[8192];
+	int		room, volume, i, val;
+	int		opened = 0;
+
+	if ( s_musicOutput->modified ) {
+		s_musicOutput->modified = qfalse;
+		s_rawend[0] = 0;		// or both would play for a moment
+	}
+
+	// a video needs everything in the mix
+	if ( !s_musicOutput->integer || CL_VideoRecording() || s_backgroundStream->info.rate != dma.speed
+		|| s_backgroundStream->info.channels != 2 || s_backgroundStream->info.width != 2 ) {
+		SNDDMA_StopMusic();
+		return qfalse;
+	}
+
+	// what's waiting would still be heard
+	if ( s_muted->integer || s_volume->value <= 0 ) {
+		SNDDMA_StopMusic();
+		return qtrue;
+	}
+
+	room = SNDDMA_MusicRoom();
+	if ( room < 0 ) {
+		return qfalse;
+	}
+
+	volume = 256 * s_musicVolume->value * s_volume->value;
+
+	while ( room > 0 ) {
+		int frames = MIN( room, ARRAY_LEN( raw ) / 2 );
+
+		frames = S_CodecReadStream( s_backgroundStream, frames * 4, raw ) / 4;
+		if ( frames <= 0 ) {
+			// the end.  Twice in a row means that there's nothing in it
+			if ( !s_backgroundLoop[0] || opened++ ) {
+				// not S_Base_StopBackgroundTrack, as the last part is still waiting
+				S_CodecCloseStream( s_backgroundStream );
+				s_backgroundStream = NULL;
+				return qtrue;
+			}
+			S_OpenBackgroundStream( s_backgroundLoop );
+			if ( !s_backgroundStream || s_backgroundStream->info.rate != dma.speed
+				|| s_backgroundStream->info.channels != 2 || s_backgroundStream->info.width != 2 ) {
+				return qtrue;		// the next frame sorts it out
+			}
+			continue;
+		}
+		opened = 0;
+
+		for ( i = 0 ; i < frames * 2 ; i++ ) {
+			val = ( raw[i] * volume ) >> 8;
+			if ( val != (short)val ) {
+				val = val > 0 ? 0x7fff : -32768;
+			}
+			raw[i] = val;
+		}
+		SNDDMA_WriteMusic( raw, frames );
+		room -= frames;
+	}
+
+	return qtrue;
+}
+#endif
 
 /*
 ======================
@@ -1512,8 +1599,17 @@ void S_UpdateBackgroundTrack( void ) {
 
 	// don't bother playing anything if musicvolume is 0
 	if ( s_musicVolume->value <= 0 ) {
+#ifdef USE_NATIVE_X11
+		SNDDMA_StopMusic();
+#endif
 		return;
 	}
+
+#ifdef USE_NATIVE_X11
+	if ( S_QueueMusic() ) {
+		return;
+	}
+#endif
 
 	// see how many samples should be copied into the raw buffer
 	if ( s_rawend[0] < s_soundtime ) {
@@ -1643,6 +1739,9 @@ qboolean S_Base_Init( soundInterface_t *si ) {
 	}
 
 	s_mixahead = Cvar_Get ("s_mixahead", "0.2", CVAR_ARCHIVE);
+#ifdef USE_NATIVE_X11
+	s_musicOutput = Cvar_Get( "s_musicOutput", "1", CVAR_ARCHIVE );
+#endif
 	s_mixPreStep = Cvar_Get ("s_mixPreStep", "0.05", CVAR_ARCHIVE);
 	s_fastMix = Cvar_Get ("s_fastMix", "1", CVAR_ARCHIVE);
 	s_show = Cvar_Get ("s_show", "0", CVAR_CHEAT);

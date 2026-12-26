@@ -11,6 +11,7 @@ are only for the O2 (CRIME graphics, R5000), and don't go back to that one. What
   No moving lights, player shadows, marks on walls, flying shells or 3D icons in the status bar.
   Older saved settings are updated once.
 - Sound mixing takes less time, and sounds the same.
+- Music no longer stops and starts when the game is slow.
 - Triangles that face away are left out before OpenGL gets them, which saves the processor a fifth of the
   points. `r_dropBacks 0` turns that off.
 - The colour depth of the screen is set in IRIX's display settings, under Valid Frame Buffer Configurations.
@@ -331,6 +332,7 @@ kind of graphics card, but only V12 has been tested.
 | Setting | Default | What it does |
 |---|---|---|
 | `s_fastMix` | 1 | Mixes left and right in one go, and leaves out what is below -60 dB. 0 mixes as before |
+| `s_musicOutput` | 1 | Music has its own output, with 0.7 seconds waiting, so it plays on when a frame is slow. Changing the volume of the music takes that long to be heard. 0 mixes it with the rest. It needs `s_alSpeed 22050` |
 | `s_alSpeed` | 22050 | Sample rate. Higher takes more processor time |
 | `s_alLatency` | 80 | Delay in milliseconds, from 20 to 150. Raise it if the sound crackles |
 

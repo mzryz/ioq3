@@ -43,6 +43,13 @@ static ALport	alPort;
 static int		ringPos;		// next frame of the ring to hand over
 static int		queueTarget;	// frames to keep queued
 
+// Music doesn't react to anything, so it can wait in a long queue of its own.  In the
+// short one above it stops whenever a frame takes longer than that lasts.
+#define MUSIC_FRAMES	16384	// 0.74 seconds at 22050 Hz
+
+static ALport	musicPort;
+static qboolean	musicFailed;	// don't try again each frame
+
 /*
 ===============
 SNDDMA_Init
@@ -58,6 +65,7 @@ qboolean SNDDMA_Init( void )
 	if( alPort )
 		return qtrue;
 
+	musicFailed = qfalse;
 	s_alSpeed = Cvar_Get( "s_alSpeed", "22050", CVAR_ARCHIVE | CVAR_LATCH );
 	s_alLatency = Cvar_Get( "s_alLatency", "80", CVAR_ARCHIVE | CVAR_LATCH );
 
@@ -169,11 +177,76 @@ int SNDDMA_MaxAhead( void )
 
 /*
 ===============
+SNDDMA_MusicRoom
+===============
+*/
+int SNDDMA_MusicRoom( void )
+{
+	if( !musicPort )
+	{
+		ALconfig config;
+
+		if( !alPort || musicFailed )
+			return -1;
+
+		config = alNewConfig();
+		if( config )
+		{
+			alSetSampFmt( config, AL_SAMPFMT_TWOSCOMP );
+			alSetWidth( config, AL_SAMPLE_16 );
+			alSetChannels( config, 2 );
+			if( alSetQueueSize( config, MUSIC_FRAMES ) >= 0 )
+				musicPort = alOpenPort( "ioquake3 music", "w", config );
+			alFreeConfig( config );
+		}
+
+		if( !musicPort )
+		{
+			musicFailed = qtrue;
+			Com_Printf( "No separate output for the music: %s\n", alGetErrorString( oserror() ) );
+			return -1;
+		}
+	}
+
+	return alGetFillable( musicPort );
+}
+
+/*
+===============
+SNDDMA_WriteMusic
+
+Waits if it's more than SNDDMA_MusicRoom
+===============
+*/
+void SNDDMA_WriteMusic( const short *frames, int count )
+{
+	if( musicPort )
+		alWriteFrames( musicPort, (void *)frames, count );
+}
+
+/*
+===============
+SNDDMA_StopMusic
+===============
+*/
+void SNDDMA_StopMusic( void )
+{
+	if( musicPort )
+	{
+		alClosePort( musicPort );
+		musicPort = NULL;
+	}
+}
+
+/*
+===============
 SNDDMA_Shutdown
 ===============
 */
 void SNDDMA_Shutdown( void )
 {
+	SNDDMA_StopMusic();
+
 	if( !alPort )
 		return;
 
@@ -230,6 +303,19 @@ int SNDDMA_GetDMAPos( void )
 int SNDDMA_MaxAhead( void )
 {
 	return testFile ? 1764 + 64 : 0;
+}
+
+int SNDDMA_MusicRoom( void )
+{
+	return -1;
+}
+
+void SNDDMA_WriteMusic( const short *frames, int count )
+{
+}
+
+void SNDDMA_StopMusic( void )
+{
 }
 
 void SNDDMA_Shutdown( void )
