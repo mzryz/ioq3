@@ -544,6 +544,14 @@ byte	mipBlendColors[16][4] = {
 };
 
 
+#ifdef USE_NATIVE_X11
+static unsigned long long	uploadChecksum;
+#define NOTE_UPLOAD( data, w, h )	if ( r_bakeLight->integer && r_bakeCache->integer ) \
+	uploadChecksum = R_Checksum( 0, data, (w) * (h) * 4 )
+#else
+#define NOTE_UPLOAD( data, w, h )
+#endif
+
 /*
 ===============
 Upload32
@@ -743,6 +751,7 @@ static void Upload32( unsigned *data,
 		( scaled_height == height ) ) {
 		if (!mipmap)
 		{
+			NOTE_UPLOAD( data, scaled_width, scaled_height );
 			qglTexImage2D (GL_TEXTURE_2D, 0, internalFormat, scaled_width, scaled_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
 			*pUploadWidth = scaled_width;
 			*pUploadHeight = scaled_height;
@@ -775,6 +784,7 @@ static void Upload32( unsigned *data,
 	*pUploadHeight = scaled_height;
 	*format = internalFormat;
 
+	NOTE_UPLOAD( scaledBuffer, scaled_width, scaled_height );
 	qglTexImage2D (GL_TEXTURE_2D, 0, internalFormat, scaled_width, scaled_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, scaledBuffer );
 
 	if (mipmap)
@@ -884,6 +894,9 @@ image_t *R_CreateImage( const char *name, byte *pic, int width, int height,
 
 	GL_Bind(image);
 
+#ifdef USE_NATIVE_X11
+	uploadChecksum = 0;
+#endif
 	Upload32( (unsigned *)pic, image->width, image->height, 
 								image->flags & IMGFLAG_MIPMAP,
 								image->flags & IMGFLAG_PICMIP,
@@ -892,6 +905,9 @@ image_t *R_CreateImage( const char *name, byte *pic, int width, int height,
 								&image->internalFormat,
 								&image->uploadWidth,
 								&image->uploadHeight );
+#ifdef USE_NATIVE_X11
+	image->checksum = uploadChecksum;
+#endif
 
 	qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, glWrapClampMode );
 	qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, glWrapClampMode );

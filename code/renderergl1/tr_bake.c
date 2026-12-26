@@ -29,6 +29,7 @@ or (at your option) any later version.
 
 #ifdef USE_NATIVE_X11
 #include "../irix/worker.h"
+#include <sys/stat.h>
 
 #ifndef GL_UNSIGNED_SHORT_5_5_5_1
 #define GL_UNSIGNED_SHORT_5_5_5_1	0x8034
@@ -1090,6 +1091,18 @@ static void R_UploadPage( const page_t *page ) {
 	}
 }
 
+static void R_MakePageImage( int num, const page_t *page, qboolean deep ) {
+	static byte	blank[4] = { 0, 0, 0, 255 };
+	image_t		*image = R_CreateImage( va( "*baked%d", num ), blank, 1, 1, IMGTYPE_COLORALPHA,
+		IMGFLAG_MIPMAP | IMGFLAG_NOLIGHTSCALE | IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, 0 );
+
+	GL_Bind( image );
+	R_UploadPage( page );
+	image->width = image->height = image->uploadWidth = image->uploadHeight = pageSize;
+	image->internalFormat = deep ? GL_RGB8 : GL_RGB5_A1;
+	bakedImages[num] = image;
+}
+
 /*
 ================
 R_UseArea
@@ -1113,6 +1126,293 @@ static void R_UseArea( const area_t *area, shader_t *shader ) {
 	}
 	area->surf->unlitShader = area->surf->shader;
 	area->surf->shader = shader;
+}
+
+/*
+==============================================================================
+
+THE FINISHED WALLS ON DISK
+
+One file for each map: a header, the pages, and where the surfaces are on them.
+Its key covers everything that the result depends on, so it's made again if
+anything changes.
+
+==============================================================================
+*/
+
+#define BAKED_MAGIC		0x42414b31		// "BAK1".  Change it if the result or the file changes
+
+typedef struct {
+	int					magic, numPages, numAreas, pageBytes;
+	unsigned long long	key;
+} bakedHeader_t;
+
+typedef struct {
+	int		surface, page, x, y;
+	float	scale[2], offset[2];
+	byte	color[4];
+} bakedArea_t;
+
+static FILE		*saveFile;
+static char		savePath[MAX_OSPATH], saveTemp[MAX_OSPATH + 4];
+
+/*
+================
+R_Checksum
+
+64-bit FNV, but on 32 bits at a time
+================
+*/
+unsigned long long R_Checksum( unsigned long long sum, const void *data, int size ) {
+	const unsigned	*in = data;
+	int				i;
+
+	sum ^= 0xcbf29ce484222325ULL;
+	for ( i = size / 4 ; i > 0 ; i-- ) {
+		sum = ( sum ^ *in++ ) * 0x100000001b3ULL;
+	}
+	return sum;
+}
+
+/*
+================
+R_BakeKey
+
+Before anything is baked, as that changes the surfaces
+================
+*/
+static unsigned long long R_BakeKey( const world_t *world, qboolean deep ) {
+	unsigned long long	key;
+	int					settings[4], i, j;
+	float				limits[2];
+
+	settings[0] = world->numsurfaces;
+	settings[1] = pageSize;
+	settings[2] = lastLevel;
+	settings[3] = deep;
+	limits[0] = r_bakeDetail->value;
+	limits[1] = r_bakeMegs->value;
+	key = R_Checksum( 0, settings, sizeof( settings ) );
+	key = R_Checksum( key, limits, sizeof( limits ) );
+	// textures are read back from OpenGL, which may have rounded them
+	for ( i = 0 ; glConfig.renderer_string[i] ; i++ ) {
+		j = glConfig.renderer_string[i];
+		key = R_Checksum( key, &j, sizeof( j ) );
+	}
+
+	for ( i = 0 ; i < world->numsurfaces ; i++ ) {
+		const msurface_t	*surf = &world->surfaces[i];
+		const image_t		*images[2];
+		mesh_t				mesh;
+
+		if ( !R_GetMesh( surf, &mesh ) || !R_CanBake( surf->shader, &images[0], &images[1] ) ) {
+			continue;
+		}
+		key = R_Checksum( key, &i, sizeof( i ) );
+		for ( j = 0 ; j < 2 ; j++ ) {
+			key = R_Checksum( key, &images[j]->checksum, sizeof( images[j]->checksum ) );
+			key = R_Checksum( key, &images[j]->uploadWidth, sizeof( int ) );
+			key = R_Checksum( key, &images[j]->uploadHeight, sizeof( int ) );
+			key = R_Checksum( key, &images[j]->internalFormat, sizeof( int ) );
+		}
+		for ( j = 0 ; j < mesh.numVerts ; j++ ) {
+			key = R_Checksum( key, mesh.xyz + j * mesh.stride, 3 * sizeof( float ) );
+			key = R_Checksum( key, mesh.st + j * mesh.stride, 2 * sizeof( float ) );
+			key = R_Checksum( key, mesh.lm + j * mesh.stride, 2 * sizeof( float ) );
+		}
+		if ( mesh.indexes ) {
+			key = R_Checksum( key, mesh.indexes, mesh.numIndexes * sizeof( int ) );
+		} else {
+			key = R_Checksum( key, &mesh.gridWidth, sizeof( int ) );
+		}
+	}
+	return key;
+}
+
+// how much of a page is worth keeping
+static int R_PageBytes( qboolean deep ) {
+	int	level, texels = 0;
+
+	for ( level = 0 ; level <= lastLevel ; level++ ) {
+		texels += ( pageSize >> level ) * ( pageSize >> level );
+	}
+	return texels * ( deep ? 4 : 2 );
+}
+
+/*
+================
+R_LoadBaked
+
+qfalse if there's no file, or it isn't for exactly this
+================
+*/
+static qboolean R_LoadBaked( world_t *world, unsigned long long key, qboolean deep ) {
+	bakedHeader_t	header;
+	bakedArea_t		*saved = NULL;
+	page_t			page;
+	FILE			*f = fopen( savePath, "rb" );
+	int				pageBytes = R_PageBytes( deep ), start = ri.Milliseconds(), i;
+	long			areasAt;
+	qboolean		good = qfalse;
+	void			*data = NULL;
+
+	if ( !f ) {
+		return qfalse;
+	}
+	if ( fread( &header, sizeof( header ), 1, f ) != 1 || header.magic != BAKED_MAGIC || header.key != key ||
+		header.pageBytes != pageBytes || header.numPages < 1 || header.numPages > MAX_PAGES ||
+		header.numAreas < 1 || header.numAreas > world->numsurfaces ) {
+		goto done;
+	}
+	areasAt = sizeof( header ) + (long)header.numPages * pageBytes;
+	if ( fseek( f, 0, SEEK_END ) || ftell( f ) != areasAt + (long)( header.numAreas * sizeof( *saved ) ) ||
+		fseek( f, areasAt, SEEK_SET ) ) {
+		goto done;
+	}
+	saved = R_BakeAlloc( header.numAreas * sizeof( *saved ) );
+	if ( fread( saved, sizeof( *saved ), header.numAreas, f ) != header.numAreas ) {
+		goto done;
+	}
+	for ( i = 0 ; i < header.numAreas ; i++ ) {
+		mesh_t	mesh;
+
+		if ( saved[i].surface < 0 || saved[i].surface >= world->numsurfaces || saved[i].page < 0 ||
+			saved[i].page >= header.numPages || !R_GetMesh( &world->surfaces[saved[i].surface], &mesh ) ) {
+			goto done;
+		}
+	}
+
+	data = R_BakeAlloc( pageBytes );
+	Com_Memset( &page, 0, sizeof( page ) );
+	if ( deep ) {
+		page.pixels = data;
+	} else {
+		page.packed = data;
+	}
+	fseek( f, sizeof( header ), SEEK_SET );
+	for ( i = 0 ; i < header.numPages ; i++ ) {
+		if ( fread( data, pageBytes, 1, f ) != 1 ) {
+			goto done;
+		}
+		R_MakePageImage( i, &page, deep );
+	}
+
+	for ( i = 0 ; i < header.numAreas ; i++ ) {
+		area_t	area;
+
+		Com_Memset( &area, 0, sizeof( area ) );
+		area.surf = &world->surfaces[saved[i].surface];
+		area.page = saved[i].page;
+		area.x = saved[i].x;
+		area.y = saved[i].y;
+		Com_Memcpy( area.scale, saved[i].scale, sizeof( area.scale ) );
+		Com_Memcpy( area.offset, saved[i].offset, sizeof( area.offset ) );
+		Com_Memcpy( area.color, saved[i].color, sizeof( area.color ) );
+		R_UseArea( &area, R_BakedShader( area.surf->shader, bakedImages[area.page], area.page ) );
+	}
+	numBaked = header.numPages;
+	statStart = tr.frameCount + 1;		// making them counts as using them
+	GL_CheckErrors();
+	ri.Printf( PRINT_ALL, "...%d pre-lit surfaces on %d textures of %dx%d came from %s, in %.1f seconds\n",
+		header.numAreas, header.numPages, pageSize, pageSize, savePath, ( ri.Milliseconds() - start ) * 0.001f );
+	good = qtrue;
+done:
+	free( saved );
+	free( data );
+	fclose( f );
+	return good;
+}
+
+static void R_StopSaving( void ) {
+	if ( saveFile ) {
+		fclose( saveFile );
+		saveFile = NULL;
+		remove( saveTemp );
+		ri.Printf( PRINT_WARNING, "...couldn't write %s, is the disk full?\n", saveTemp );
+	}
+}
+
+static void R_StartSaving( void ) {
+	bakedHeader_t	header;
+
+	saveFile = fopen( saveTemp, "wb" );
+	if ( !saveFile ) {
+		ri.Printf( PRINT_WARNING, "...couldn't create %s\n", saveTemp );
+		return;
+	}
+	// not valid until the rest is there
+	Com_Memset( &header, 0, sizeof( header ) );
+	if ( fwrite( &header, sizeof( header ), 1, saveFile ) != 1 ) {
+		R_StopSaving();
+	}
+}
+
+static void R_SavePage( const page_t *page ) {
+	const void *data = page->packed ? (const void *)page->packed : page->pixels;
+
+	if ( saveFile && fwrite( data, R_PageBytes( !page->packed ), 1, saveFile ) != 1 ) {
+		R_StopSaving();
+	}
+}
+
+static void R_FinishSaving( const world_t *world, const area_t *areas, int numAreas, int numPages,
+		unsigned long long key, qboolean deep ) {
+	bakedHeader_t	header;
+	int				i;
+
+	for ( i = 0 ; i < numAreas && saveFile ; i++ ) {
+		bakedArea_t	saved;
+
+		Com_Memset( &saved, 0, sizeof( saved ) );
+		saved.surface = areas[i].surf - world->surfaces;
+		saved.page = areas[i].page;
+		saved.x = areas[i].x;
+		saved.y = areas[i].y;
+		Com_Memcpy( saved.scale, areas[i].scale, sizeof( saved.scale ) );
+		Com_Memcpy( saved.offset, areas[i].offset, sizeof( saved.offset ) );
+		Com_Memcpy( saved.color, areas[i].color, sizeof( saved.color ) );
+		if ( fwrite( &saved, sizeof( saved ), 1, saveFile ) != 1 ) {
+			R_StopSaving();
+		}
+	}
+	if ( !saveFile ) {
+		return;
+	}
+	Com_Memset( &header, 0, sizeof( header ) );
+	header.magic = BAKED_MAGIC;
+	header.numPages = numPages;
+	header.numAreas = numAreas;
+	header.pageBytes = R_PageBytes( deep );
+	header.key = key;
+	if ( fseek( saveFile, 0, SEEK_SET ) || fwrite( &header, sizeof( header ), 1, saveFile ) != 1 || fflush( saveFile ) ) {
+		R_StopSaving();
+		return;
+	}
+	i = fclose( saveFile );
+	saveFile = NULL;
+	if ( i || rename( saveTemp, savePath ) ) {
+		remove( saveTemp );
+		ri.Printf( PRINT_WARNING, "...couldn't write %s\n", savePath );
+	}
+}
+
+/*
+================
+R_SetSavePath
+
+<home>/<game>/baked/<map>.bin
+================
+*/
+static void R_SetSavePath( const world_t *world ) {
+	const char	*game = ri.Cvar_Get( "fs_game", "", 0 )->string;
+	char		dir[MAX_OSPATH];
+
+	Com_sprintf( dir, sizeof( dir ), "%s/%s", ri.Cvar_Get( "fs_homepath", "", 0 )->string, *game ? game : BASEGAME );
+	mkdir( dir, 0777 );
+	Q_strcat( dir, sizeof( dir ), "/baked" );
+	mkdir( dir, 0777 );
+	Com_sprintf( savePath, sizeof( savePath ), "%s/%s.bin", dir, world->baseName );
+	Com_sprintf( saveTemp, sizeof( saveTemp ), "%s.tmp", savePath );
 }
 
 static area_t		*jobAreas;
@@ -1168,7 +1468,6 @@ in the time that's left.
 ================
 */
 static int R_MakePages( area_t *areas, int numAreas, int numPages, qboolean deep ) {
-	static byte	blank[4] = { 0, 0, 0, 255 };
 	page_t		pages[4];
 	worker_t	*worker;
 	GLint		bits = 0;
@@ -1202,15 +1501,9 @@ static int R_MakePages( area_t *areas, int numAreas, int numPages, qboolean deep
 		}
 		start = ri.Milliseconds();
 		for ( i = MAX( p, 0 ) ; i < p + 2 && i < numPages ; i++ ) {
-			image_t *image = R_CreateImage( va( "*baked%d", i ), blank, 1, 1, IMGTYPE_COLORALPHA,
-				IMGFLAG_MIPMAP | IMGFLAG_NOLIGHTSCALE | IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, 0 );
-
-			GL_Bind( image );
-			R_UploadPage( &pages[i & 3] );
-			image->width = image->height = image->uploadWidth = image->uploadHeight = pageSize;
-			image->internalFormat = deep ? GL_RGB8 : GL_RGB5_A1;
+			R_MakePageImage( i, &pages[i & 3], deep );
 			glGetTexLevelParameteriv( GL_TEXTURE_2D, 0, GL_TEXTURE_RED_SIZE, &bits );
-			bakedImages[i] = image;
+			R_SavePage( &pages[i & 3] );
 		}
 		uploading += ri.Milliseconds() - start;
 		if ( odd->num < numPages ) {
@@ -1263,6 +1556,7 @@ void R_BakeLight( world_t *world ) {
 	double			total = 0, needed = 0, worldAll = 0, worldBaked = 0, detailAll = 0, space;
 	float			finest = 0, fill, high;
 	double			most;
+	unsigned long long	key = 0;
 	int				reduced = 0, tries = 0;
 	qboolean		deep = r_bakeLight->integer > 1;
 
@@ -1281,6 +1575,15 @@ void R_BakeLight( world_t *world ) {
 	if ( !haveTextureMaxLevel ) {
 		while ( pageSize >> lastLevel > 1 ) {
 			lastLevel++;
+		}
+	}
+
+	saveFile = NULL;
+	if ( r_bakeCache->integer ) {
+		R_SetSavePath( world );
+		key = R_BakeKey( world, deep );
+		if ( R_LoadBaked( world, key, deep ) ) {
+			return;
 		}
 	}
 
@@ -1394,7 +1697,11 @@ void R_BakeLight( world_t *world ) {
 			R_PackSource( areas[i].base );
 		}
 	}
+	if ( r_bakeCache->integer && kept ) {
+		R_StartSaving();
+	}
 	bits = R_MakePages( areas, kept, numPages, deep );
+	R_FinishSaving( world, areas, kept, numPages, key, deep );
 	numBaked = numPages;
 	statStart = tr.frameCount + 1;		// making them counts as using them
 	for ( i = 0, baked = 0 ; i < kept ; i++ ) {

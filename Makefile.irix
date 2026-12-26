@@ -174,13 +174,19 @@ $(B)/ioq3ded: $(SERVER_OBJS)
 	@echo "LD $@"
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(SERVER_OBJS) $(filter-out -laudio,$(PLATLIBS)) -lm
 
+# MIPSpro doesn't note which headers a file uses, so there any changed header of the
+# game rebuilds everything.  Files that disagree about a structure crash.
+ifeq (,$(DEPFLAGS))
+  HEADERS := $(wildcard code/*/*.h)
+endif
+
 # Depending on this file means that changed flags take effect
-$(B)/client/%.o: %.c Makefile.irix
+$(B)/client/%.o: %.c Makefile.irix $(HEADERS)
 	@mkdir -p $(@D)
 	@echo "CC $<"
 	$(Q)$(CC) $(CFLAGS) $(DEPFLAGS) $(DEFS) $(INCS) -c -o $@ $<
 
-$(B)/server/%.o: %.c Makefile.irix
+$(B)/server/%.o: %.c Makefile.irix $(HEADERS)
 	@mkdir -p $(@D)
 	@echo "DED_CC $<"
 	$(Q)$(CC) $(CFLAGS) $(DEPFLAGS) $(DEFS) -DDEDICATED $(INCS) -c -o $@ $<
@@ -202,7 +208,7 @@ $(B)/baseq3/$(1).so: $(patsubst %.c, $(B)/$(1)/%.o, $(2))
 	@echo "LD $$@"
 	$$(Q)$$(CC) $$(LDFLAGS) $$(SOFLAGS) -o $$@ $$^ -lm
 
-$(B)/$(1)/%.o: %.c Makefile.irix
+$(B)/$(1)/%.o: %.c Makefile.irix $(HEADERS)
 	@mkdir -p $$(@D)
 	@echo "$(1) $$<"
 	$$(Q)$$(CC) $$(CFLAGS) $$(PIC) $$(DEPFLAGS) $(3) -c -o $$@ $$<

@@ -138,6 +138,7 @@ cvar_t	*r_smoothMovers;
 cvar_t	*r_smoothPairs;
 cvar_t	*r_bakeMegs;
 cvar_t	*r_bakePage;
+cvar_t	*r_bakeCache;
 cvar_t	*r_bakeDetail;
 cvar_t	*r_skyCull;
 cvar_t	*r_skyPrimitives;
@@ -1123,6 +1124,7 @@ void R_Register( void )
 	r_smoothPairs = ri.Cvar_Get( "r_smoothPairs", "1", 0 );
 	r_bakeMegs = ri.Cvar_Get( "r_bakeMegs", "48", CVAR_ARCHIVE | CVAR_LATCH );
 	r_bakePage = ri.Cvar_Get( "r_bakePage", "512", CVAR_ARCHIVE | CVAR_LATCH );
+	r_bakeCache = ri.Cvar_Get( "r_bakeCache", "1", CVAR_ARCHIVE | CVAR_LATCH );
 	r_bakeDetail = ri.Cvar_Get( "r_bakeDetail", "0.6", CVAR_ARCHIVE | CVAR_LATCH );
 	r_skyCull = ri.Cvar_Get( "r_skyCull", "1", 0 );
 	r_skyPrimitives = ri.Cvar_Get( "r_skyPrimitives", "0", 0 );

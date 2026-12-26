@@ -55,6 +55,7 @@ typedef struct image_s {
 	int			frameUsed;			// for texture usage in frame statistics
 
 	int			internalFormat;
+	unsigned long long	checksum;	// of what was uploaded, if tr_bake.c needs it
 	int			TMU;				// only needed for voodoo2
 
 	imgType_t   type;

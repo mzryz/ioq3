@@ -7,6 +7,8 @@
 #   ./bench draw     ways to draw: 11 short runs, 15 minutes on the O2
 #   ./bench quick    2 short runs, for before and after a change, 4 minutes on the O2
 #   ./bench extras   what small extras cost: 7 short runs, 15 minutes on the O2
+#   ./bench load     a map without and with its finished walls on disk, 5 minutes on the O2
+#   ./bench sound    what sound costs with the best settings, 12 minutes on the O2
 #
 # It's full screen at 640x480: 3D at 1280x1024_72 made the desktop of the O2 this
 # was written on glitch, even with SGI's demos.  Best started over SSH, so that you
@@ -20,7 +22,9 @@ case $SET in
 	draw) OUT=$HERE/bench-results/draw; DEMO=four; LAST=nodraw;;
 	quick) OUT=$HERE/bench-results/quick; DEMO=four; LAST=best;;
 	extras) OUT=$HERE/bench-results/extras; DEMO=four; LAST=again;;
-	*)    echo "Usage: ./bench [all|draw|quick|extras]"; exit 1;;
+	load) OUT=$HERE/bench-results/load; DEMO=four; LAST=second;;
+	sound) OUT=$HERE/bench-results/sound; DEMO=four; LAST=again;;
+	*)    echo "Usage: ./bench [all|draw|quick|extras|load|sound]"; exit 1;;
 esac
 # only the start of "four", if it's there.  It's part of the game, so not in git
 SHORT=$HERE/short.dm_68
@@ -46,8 +50,11 @@ if grep 'frames.*seconds.*fps' $OUT/$LAST.log >/dev/null 2>&1; then
 	rm -f $OUT/*.log $OUT/*.prof $OUT/*.times
 fi
 
-# The game ignores all but the first 32 commands, so leave out what is the default anyway
+# The game ignores all but the first 31 commands, so leave out what is the default anyway
 ARGS="+set fs_basepath $Q3 +set com_introplayed 1 +set r_fullscreen 1 +set r_videoSwitch 1 +set r_mode 3 +set com_maxfps 0 +set timedemo 1 +set nextdemo quit"
+# writing the finished walls to disk would disturb the start of a run
+CACHE=0
+[ $SET = load ] && CACHE=1
 
 # endgame PID: it only notices between frames, and loading takes a while
 endgame() {
@@ -92,7 +99,7 @@ run() {
 	name=$1; shift
 	mkdir -p $OUT/$name/baseq3
 	# start from the defaults, not from settings saved by an earlier run or another copy
-	echo "// empty" > $OUT/$name/baseq3/q3config.cfg
+	echo "seta r_bakeCache \"$CACHE\"" > $OUT/$name/baseq3/q3config.cfg
 	if [ $DEMO = short ]; then
 		mkdir -p $OUT/$name/baseq3/demos
 		cp $SHORT $OUT/$name/baseq3/demos/
@@ -103,7 +110,7 @@ run() {
 	for word in $ARGS "$@"; do
 		case $word in +*) given=`expr $given + 1`;; esac
 	done
-	if [ $given -gt 29 ]; then
+	if [ $given -gt 28 ]; then
 		echo "  $name: too many settings, the game would ignore some"
 		exit 1
 	fi
@@ -153,6 +160,35 @@ if [ $SET = quick ]; then
 		echo "`date` $name `grep 'Using visual' $OUT/$name.log | tail -1` `grep 'frames.*seconds.*fps' $OUT/$name.log`" >> $OUT/history
 	done
 	echo; cat $OUT/history
+	echo "DONE"
+	exit 0
+fi
+
+BEST="+set r_bakeLight 1 +set r_textureMode GL_LINEAR_MIPMAP_NEAREST +set r_dynamiclight 0 +set r_texturebits 16 +set r_lodbias 1 +set r_subdivisions 20 $NOEXTRAS"
+if [ $SET = load ]; then
+	native first $BEST
+	mkdir -p $OUT/second/baseq3/baked
+	mv $OUT/first/baseq3/baked/*.bin $OUT/second/baseq3/baked/ 2>/dev/null
+	native second $BEST
+	for name in first second; do
+		echo "$name: `grep 'CL_InitCGame' $OUT/$name.log`"
+		grep -E 'pre-lit surfaces|using .* textures of|making them took' $OUT/$name.log
+	done
+	rm -f $OUT/second/baseq3/baked/*.bin
+	chmod -R a+rX $OUT
+	echo "DONE"
+	exit 0
+fi
+if [ $SET = sound ]; then
+	native best    $BEST
+	native nosound $BEST +set s_initsound 0
+	native nodoppler $BEST +set s_doppler 0
+	native half    $BEST +set s_alSpeed 11025
+	profile prof
+	native prof    $BEST
+	unset IOQ3_PROFILE
+	native again   $BEST
+	chmod -R a+rX $OUT
 	echo "DONE"
 	exit 0
 fi

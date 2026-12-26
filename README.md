@@ -227,6 +227,7 @@ saved `0`, so use `-1` once to get the new behaviour.
 
 | Setting | Default | What it does |
 |---|---|---|
+| `r_bakeCache` | 1 | Keeps the finished pre-lit walls in `baked/<map>.bin` in the game's home folder, up to 50 MB for each map, so that only the first visit has to make them. They're made again if the map, its textures or the settings change. It's safe to delete them |
 | `r_bakeLight` | -1 | -1 decides by the graphics card, 0 is off, 1 is on, with 16-bit textures. 2 uses 32-bit, which takes twice the memory and isn't recommended |
 | `r_bakeMegs` | 48 | The most graphics memory to use for it, in megabytes |
 | `r_bakeDetail` | 0.6 | The least detail walls should keep, from 0.25 to 1. If they don't all fit, it can go down to three quarters of this |

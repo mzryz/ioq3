@@ -1075,6 +1075,7 @@ extern cvar_t	*r_smoothMovers;	// and for doors and other parts of the map that 
 extern cvar_t	*r_smoothEdgeBlur;	// use smaller textures for them, or they get specks
 extern cvar_t	*r_bakeMegs;	// texture memory to use for that
 extern cvar_t	*r_bakePage;	// size of those textures: 512 or 1024
+extern cvar_t	*r_bakeCache;	// keep the finished walls on disk
 extern cvar_t	*r_bakeDetail;	// how much of the walls' detail to keep at least, 1 = all
 extern cvar_t	*r_skyCull;		// don't send sky triangles that are out of view
 extern cvar_t	*r_skyPrimitives;	// how to send the sky: 0 = like everything else, 1 = glDrawElements, 2 = glBegin(GL_TRIANGLES)
@@ -1687,6 +1688,7 @@ void GLimp_CheckFullscreen( void );
 
 #ifdef USE_NATIVE_X11
 void R_BakeLight( world_t *world );
+unsigned long long R_Checksum( unsigned long long sum, const void *data, int size );
 void RB_CountBakedPages( void );
 void R_ReportBakedPages( void );
 shader_t *R_BakedShader( const shader_t *original, image_t *image, int page );
