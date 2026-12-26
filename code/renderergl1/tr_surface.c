@@ -241,6 +241,7 @@ static void RB_SurfaceTriangles( srfTriangles_t *srf ) {
 	tess.dlightBits |= dlightBits;
 
 	RB_CHECKOVERFLOW( srf->numVerts, srf->numIndexes );
+	tess.hasBacks = qtrue;
 
 	for ( i = 0 ; i < srf->numIndexes ; i += 3 ) {
 		tess.indexes[ tess.numIndexes + i + 0 ] = tess.numVertexes + srf->indexes[ i + 0 ];
@@ -750,6 +751,7 @@ static void RB_SurfaceMesh(md3Surface_t *surface) {
 	}
 
 	RB_CHECKOVERFLOW( surface->numVerts, surface->numTriangles*3 );
+	tess.hasBacks = qtrue;
 
 #ifdef USE_NATIVE_X11
 	if ( surface->flags ) {
@@ -901,6 +903,7 @@ static void RB_SurfaceGrid( srfGridMesh_t *cv ) {
 	int		*vDlightBits;
 	qboolean	needsNormal;
 
+	tess.hasBacks = qtrue;
 	dlightBits = cv->dlightBits[backEnd.smpFrame] & backEnd.dlightMask;
 	tess.dlightBits |= dlightBits;
 

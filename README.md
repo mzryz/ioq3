@@ -11,6 +11,8 @@ are only for the O2 (CRIME graphics, R5000), and don't go back to that one. What
   No moving lights, player shadows, marks on walls, flying shells or 3D icons in the status bar.
   Older saved settings are updated once.
 - Sound mixing takes less time, and sounds the same.
+- Triangles that face away are left out before OpenGL gets them, which saves the processor a fifth of the
+  points. `r_dropBacks 0` turns that off.
 - The colour depth of the screen is set in IRIX's display settings, under Valid Frame Buffer Configurations.
   With 32x32 the game always gets 24-bit colour, whatever `r_colorbits` is.
 

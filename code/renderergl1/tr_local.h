@@ -1030,6 +1030,7 @@ extern cvar_t	*r_measureOverdraw;		// enables stencil buffer overdraw measuremen
 extern cvar_t	*r_lodbias;				// push/pull LOD transitions
 extern cvar_t	*r_lodscale;
 
+extern cvar_t	*r_dropBacks;			// leave out triangles that face away, before OpenGL gets them
 extern cvar_t	*r_primitives;			// "0" = based on compiled vertex array existence
 										// "1" = glDrawElemet tristrips
 										// "2" = glDrawElements triangles
@@ -1277,6 +1278,7 @@ typedef struct stageVars
 typedef struct shaderCommands_s 
 {
 	qboolean	useLists;			// surfaces in this batch may come from display lists
+	qboolean	hasBacks;			// some surfaces have triangles that face away from the viewer
 
 	glIndex_t	indexes[SHADER_MAX_INDEXES] Q_ALIGN(16);
 	vec4_t		xyz[SHADER_MAX_VERTEXES] Q_ALIGN(16);

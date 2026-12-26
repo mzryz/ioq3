@@ -8,6 +8,7 @@
 #   ./bench quick    2 short runs, for before and after a change, 4 minutes on the O2
 #   ./bench extras   what small extras cost: 7 short runs, 15 minutes on the O2
 #   ./bench load     a map without and with its finished walls on disk, 5 minutes on the O2
+#   ./bench backs    leaving out triangles that face away: 4 short runs, 8 minutes on the O2
 #   ./bench sound    what sound costs with the best settings, 10 minutes on the O2
 #
 # It's full screen at 640x480: 3D at 1280x1024_72 made the desktop of the O2 this
@@ -23,8 +24,9 @@ case $SET in
 	quick) OUT=$HERE/bench-results/quick; DEMO=four; LAST=best;;
 	extras) OUT=$HERE/bench-results/extras; DEMO=four; LAST=again;;
 	load) OUT=$HERE/bench-results/load; DEMO=four; LAST=second;;
+	backs) OUT=$HERE/bench-results/backs; DEMO=four; LAST=without2;;
 	sound) OUT=$HERE/bench-results/sound; DEMO=four; LAST=again;;
-	*)    echo "Usage: ./bench [all|draw|quick|extras|load|sound]"; exit 1;;
+	*)    echo "Usage: ./bench [all|draw|quick|extras|load|backs|sound]"; exit 1;;
 esac
 # only the start of "four", if it's there.  It's part of the game, so not in git
 SHORT=$HERE/short.dm_68
@@ -175,6 +177,16 @@ if [ $SET = load ]; then
 		grep -E 'pre-lit surfaces|using .* textures of|making them took' $OUT/$name.log
 	done
 	rm -f $OUT/second/baseq3/baked/*.bin
+	chmod -R a+rX $OUT
+	echo "DONE"
+	exit 0
+fi
+if [ $SET = backs ]; then
+	# in turns, as the same thing can differ by 2 ms
+	native with1    $BEST
+	native without1 $BEST +set r_dropBacks 0
+	native with2    $BEST
+	native without2 $BEST +set r_dropBacks 0
 	chmod -R a+rX $OUT
 	echo "DONE"
 	exit 0

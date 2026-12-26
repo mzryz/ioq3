@@ -339,6 +339,7 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 
 	tess.numIndexes = 0;
 	tess.numVertexes = 0;
+	tess.hasBacks = qfalse;
 	tess.shader = state;
 	tess.fogNum = fogNum;
 	tess.dlightBits = 0;		// will be OR'd in by surface functions
@@ -1324,6 +1325,68 @@ void RB_StageIteratorLightmappedMultitexture( void ) {
 }
 
 /*
+==================
+RB_DropBacks
+
+Half the triangles of a player or an item face away, and OpenGL leaves those out.
+But without a graphics chip that does it, like CRIME, the processor has transformed
+their points by then, for every pass.  This finds them first.
+==================
+*/
+static void RB_DropBacks( void ) {
+	const trRefEntity_t	*ent = backEnd.currentEntity;
+	vec3_t				eye;
+	glIndex_t			*in, *out, *end;
+
+	// deforms move the points later on
+	if ( backEnd.projection2D || tess.shader->cullType != CT_FRONT_SIDED || tess.shader->numDeforms
+		|| tess.shader->isSky ) {
+		return;
+	}
+
+	if ( ent == &tr.worldEntity ) {
+		VectorCopy( backEnd.viewParms.or.origin, eye );
+	} else if ( ent->e.reType == RT_MODEL ) {
+		// the axes may be scaled, and those of tags aren't quite at right angles
+		vec3_t	delta, c0, c1, c2;
+		float	det;
+
+		CrossProduct( ent->e.axis[1], ent->e.axis[2], c0 );
+		CrossProduct( ent->e.axis[2], ent->e.axis[0], c1 );
+		CrossProduct( ent->e.axis[0], ent->e.axis[1], c2 );
+		det = DotProduct( ent->e.axis[0], c0 );
+		if ( det < 0.0001f ) {
+			return;		// flat or mirrored
+		}
+		det = 1.0f / det;
+		VectorSubtract( backEnd.viewParms.or.origin, ent->e.origin, delta );
+		eye[0] = DotProduct( delta, c0 ) * det;
+		eye[1] = DotProduct( delta, c1 ) * det;
+		eye[2] = DotProduct( delta, c2 ) * det;
+	} else {
+		return;
+	}
+
+	end = tess.indexes + tess.numIndexes;
+	for ( in = out = tess.indexes ; in < end ; in += 3 ) {
+		const glIndex_t	i0 = in[0], i1 = in[1], i2 = in[2];
+		const float		*a = tess.xyz[i0], *b = tess.xyz[i1], *c = tess.xyz[i2];
+		const float		ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+		const float		vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+
+		// a little more than 0, so that rounding never makes a hole
+		if ( ( uy * vz - uz * vy ) * ( eye[0] - a[0] ) + ( uz * vx - ux * vz ) * ( eye[1] - a[1] )
+			+ ( ux * vy - uy * vx ) * ( eye[2] - a[2] ) < 0.01f ) {
+			out[0] = i0;
+			out[1] = i1;
+			out[2] = i2;
+			out += 3;
+		}
+	}
+	tess.numIndexes = out - tess.indexes;
+}
+
+/*
 ** RB_EndSurface
 */
 void RB_EndSurface( void ) {
@@ -1367,7 +1430,12 @@ void RB_EndSurface( void ) {
 	//
 	// call off to shader specific tess end function
 	//
-	tess.currentStageIteratorFunc();
+	if ( tess.hasBacks && r_dropBacks->integer ) {
+		RB_DropBacks();
+	}
+	if ( tess.numIndexes ) {
+		tess.currentStageIteratorFunc();
+	}
 
 #ifdef USE_NATIVE_X11
 	RB_AddModelEdges();
