@@ -951,9 +951,14 @@ const void *RB_StretchPic ( const void *data ) {
 	numVerts = tess.numVertexes;
 	numIndexes = tess.numIndexes;
 
+	if ( numIndexes == 0 ) {
+		tess.onlyQuads = qtrue;
+	}
+
 	tess.numVertexes += 4;
 	tess.numIndexes += 6;
 
+	// R_DrawElements relies on this order
 	tess.indexes[ numIndexes ] = numVerts + 3;
 	tess.indexes[ numIndexes + 1 ] = numVerts + 0;
 	tess.indexes[ numIndexes + 2 ] = numVerts + 2;

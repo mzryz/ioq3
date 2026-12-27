@@ -1279,6 +1279,7 @@ typedef struct shaderCommands_s
 {
 	qboolean	useLists;			// surfaces in this batch may come from display lists
 	qboolean	hasBacks;			// some surfaces have triangles that face away from the viewer
+	qboolean	onlyQuads;			// all of it is from RB_StretchPic
 
 	glIndex_t	indexes[SHADER_MAX_INDEXES] Q_ALIGN(16);
 	vec4_t		xyz[SHADER_MAX_VERTEXES] Q_ALIGN(16);

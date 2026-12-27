@@ -200,6 +200,21 @@ void R_DrawElements( int numIndexes, const glIndex_t *indexes ) {
 		return;
 	}
 
+	// a strip for each letter would be more starting and stopping than drawing
+	if ( primitives == 1 && tess.onlyQuads ) {
+		int i;
+
+		qglBegin( GL_QUADS );
+		for ( i = 0 ; i < numIndexes ; i += 6 ) {
+			qglArrayElement( indexes[i + 1] );
+			qglArrayElement( indexes[i + 5] );
+			qglArrayElement( indexes[i + 2] );
+			qglArrayElement( indexes[i] );
+		}
+		qglEnd();
+		return;
+	}
+
 	if ( primitives == 1 ) {
 		R_DrawStripElements( numIndexes,  indexes, qglArrayElement );
 		return;
@@ -340,6 +355,7 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 	tess.numIndexes = 0;
 	tess.numVertexes = 0;
 	tess.hasBacks = qfalse;
+	tess.onlyQuads = qfalse;
 	tess.shader = state;
 	tess.fogNum = fogNum;
 	tess.dlightBits = 0;		// will be OR'd in by surface functions

@@ -1628,6 +1628,43 @@ static void CG_DrawDisconnect( void ) {
 
 /*
 ==============
+CG_LagometerBar
+
+The graphs have a bar for each column of pixels.  Neighbours that cover the same
+pixels are drawn as one.  Goes from right to left, height 0 draws what's left.
+==============
+*/
+static void CG_LagometerBar( float x, float y, float h, int color ) {
+	static float	barX, barY, barW, barH;
+	static int		barColor, barTop, barBottom;
+	int				top, bottom;
+
+	// the rows of which the middle is covered
+	top = ceil( y - 0.5f );
+	bottom = ceil( y + h - 0.5f );
+
+	if ( barW > 0 && h > 0 && color == barColor && top == barTop && bottom == barBottom && x + 1 == barX ) {
+		barX = x;
+		barW++;
+		return;
+	}
+
+	if ( barW > 0 && barTop < barBottom ) {
+		trap_R_SetColor( g_color_table[ColorIndex(barColor)] );
+		trap_R_DrawStretchPic( barX, barY, barW, barH, 0, 0, 0, 0, cgs.media.whiteShader );
+	}
+
+	barX = x;
+	barY = y;
+	barW = h > 0;
+	barH = h;
+	barColor = color;
+	barTop = top;
+	barBottom = bottom;
+}
+
+/*
+==============
 CG_DrawLagometer
 ==============
 */
@@ -1635,7 +1672,6 @@ static void CG_DrawLagometer( void ) {
 	int		a, x, y, i;
 	float	v;
 	float	ax, ay, aw, ah, mid, range;
-	int		color;
 	float	vscale;
 
 	if ( !cg_lagometer.integer || cgs.localServer ) {
@@ -1663,7 +1699,6 @@ static void CG_DrawLagometer( void ) {
 	ah = 48;
 	CG_AdjustFrom640( &ax, &ay, &aw, &ah );
 
-	color = -1;
 	range = ah / 3;
 	mid = ay + range;
 
@@ -1675,26 +1710,19 @@ static void CG_DrawLagometer( void ) {
 		v = lagometer.frameSamples[i];
 		v *= vscale;
 		if ( v > 0 ) {
-			if ( color != 1 ) {
-				color = 1;
-				trap_R_SetColor( g_color_table[ColorIndex(COLOR_YELLOW)] );
-			}
 			if ( v > range ) {
 				v = range;
 			}
-			trap_R_DrawStretchPic ( ax + aw - a, mid - v, 1, v, 0, 0, 0, 0, cgs.media.whiteShader );
+			CG_LagometerBar( ax + aw - a, mid - v, v, COLOR_YELLOW );
 		} else if ( v < 0 ) {
-			if ( color != 2 ) {
-				color = 2;
-				trap_R_SetColor( g_color_table[ColorIndex(COLOR_BLUE)] );
-			}
 			v = -v;
 			if ( v > range ) {
 				v = range;
 			}
-			trap_R_DrawStretchPic( ax + aw - a, mid, 1, v, 0, 0, 0, 0, cgs.media.whiteShader );
+			CG_LagometerBar( ax + aw - a, mid, v, COLOR_BLUE );
 		}
 	}
+	CG_LagometerBar( 0, 0, 0, 0 );
 
 	// draw the snapshot latency / drop graph
 	range = ah / 2;
@@ -1704,30 +1732,18 @@ static void CG_DrawLagometer( void ) {
 		i = ( lagometer.snapshotCount - 1 - a ) & (LAG_SAMPLES - 1);
 		v = lagometer.snapshotSamples[i];
 		if ( v > 0 ) {
-			if ( lagometer.snapshotFlags[i] & SNAPFLAG_RATE_DELAYED ) {
-				if ( color != 5 ) {
-					color = 5;	// YELLOW for rate delay
-					trap_R_SetColor( g_color_table[ColorIndex(COLOR_YELLOW)] );
-				}
-			} else {
-				if ( color != 3 ) {
-					color = 3;
-					trap_R_SetColor( g_color_table[ColorIndex(COLOR_GREEN)] );
-				}
-			}
 			v = v * vscale;
 			if ( v > range ) {
 				v = range;
 			}
-			trap_R_DrawStretchPic( ax + aw - a, ay + ah - v, 1, v, 0, 0, 0, 0, cgs.media.whiteShader );
+			// YELLOW for rate delay
+			CG_LagometerBar( ax + aw - a, ay + ah - v, v,
+				( lagometer.snapshotFlags[i] & SNAPFLAG_RATE_DELAYED ) ? COLOR_YELLOW : COLOR_GREEN );
 		} else if ( v < 0 ) {
-			if ( color != 4 ) {
-				color = 4;		// RED for dropped snapshots
-				trap_R_SetColor( g_color_table[ColorIndex(COLOR_RED)] );
-			}
-			trap_R_DrawStretchPic( ax + aw - a, ay + ah - range, 1, range, 0, 0, 0, 0, cgs.media.whiteShader );
+			CG_LagometerBar( ax + aw - a, ay + ah - range, range, COLOR_RED );	// dropped snapshots
 		}
 	}
+	CG_LagometerBar( 0, 0, 0, 0 );
 
 	trap_R_SetColor( NULL );
 

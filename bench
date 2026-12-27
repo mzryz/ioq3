@@ -9,6 +9,8 @@
 #   ./bench extras   what small extras cost: 7 short runs, 15 minutes on the O2
 #   ./bench load     a map without and with its finished walls on disk, 5 minutes on the O2
 #   ./bench backs    leaving out triangles that face away: 4 short runs, 8 minutes on the O2
+#   ./bench detail   the simplest models everywhere: 4 short runs, 8 minutes on the O2
+#   ./bench before   this build and the one in build/before: 4 short runs, 8 minutes on the O2
 #   ./bench sound    what sound costs with the best settings, 10 minutes on the O2
 #
 # It's full screen at 640x480: 3D at 1280x1024_72 made the desktop of the O2 this
@@ -25,8 +27,10 @@ case $SET in
 	extras) OUT=$HERE/bench-results/extras; DEMO=four; LAST=again;;
 	load) OUT=$HERE/bench-results/load; DEMO=four; LAST=second;;
 	backs) OUT=$HERE/bench-results/backs; DEMO=four; LAST=without2;;
+	detail) OUT=$HERE/bench-results/detail; DEMO=four; LAST=simplest2;;
+	before) OUT=$HERE/bench-results/before; DEMO=four; LAST=new2;;
 	sound) OUT=$HERE/bench-results/sound; DEMO=four; LAST=again;;
-	*)    echo "Usage: ./bench [all|draw|quick|extras|load|backs|sound]"; exit 1;;
+	*)    echo "Usage: ./bench [all|draw|quick|extras|load|backs|detail|before|sound]"; exit 1;;
 esac
 # only the start of "four", if it's there.  It's part of the game, so not in git
 SHORT=$HERE/short.dm_68
@@ -187,6 +191,35 @@ if [ $SET = backs ]; then
 	native without1 $BEST +set r_dropBacks 0
 	native with2    $BEST
 	native without2 $BEST +set r_dropBacks 0
+	chmod -R a+rX $OUT
+	echo "DONE"
+	exit 0
+fi
+if [ $SET = before ]; then
+	OLD=${OLD:-$HERE/build/before}
+	if [ ! -x $OLD/ioquake3 ]; then
+		echo "Copy an earlier build/IRIX to build/before first."
+		exit 1
+	fi
+	NEWBIN=$BIN
+	NEWMODULES=$MODULES
+	for turn in 1 2; do
+		BIN=$OLD/ioquake3
+		MODULES=$OLD/baseq3
+		native old$turn $BEST
+		BIN=$NEWBIN
+		MODULES=$NEWMODULES
+		native new$turn $BEST
+	done
+	chmod -R a+rX $OUT
+	echo "DONE"
+	exit 0
+fi
+if [ $SET = detail ]; then
+	for turn in 1 2; do
+		native now$turn      $BEST
+		native simplest$turn $BEST +set r_lodbias 2
+	done
 	chmod -R a+rX $OUT
 	echo "DONE"
 	exit 0
