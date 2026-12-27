@@ -546,8 +546,12 @@ byte	mipBlendColors[16][4] = {
 
 #ifdef USE_NATIVE_X11
 static unsigned long long	uploadChecksum;
-#define NOTE_UPLOAD( data, w, h )	if ( r_bakeLight->integer && r_bakeCache->integer ) \
-	uploadChecksum = R_Checksum( 0, data, (w) * (h) * 4 )
+static image_t				*uploadImage;
+#define NOTE_UPLOAD( data, w, h )	{ \
+	if ( r_bakeLight->integer && r_bakeCache->integer ) \
+		uploadChecksum = R_Checksum( 0, data, (w) * (h) * 4 ); \
+	R_KeepPixels( uploadImage, data, w, h, internalFormat ); \
+}
 #else
 #define NOTE_UPLOAD( data, w, h )
 #endif
@@ -896,6 +900,7 @@ image_t *R_CreateImage( const char *name, byte *pic, int width, int height,
 
 #ifdef USE_NATIVE_X11
 	uploadChecksum = 0;
+	uploadImage = image;
 #endif
 	Upload32( (unsigned *)pic, image->width, image->height, 
 								image->flags & IMGFLAG_MIPMAP,
@@ -1271,6 +1276,9 @@ void R_CreateBuiltinImages( void ) {
 
 	R_CreateDlightImage();
 	R_CreateFogImage();
+#ifdef USE_NATIVE_X11
+	R_InitPack();
+#endif
 }
 
 

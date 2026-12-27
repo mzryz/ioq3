@@ -56,6 +56,9 @@ typedef struct image_s {
 
 	int			internalFormat;
 	unsigned long long	checksum;	// of what was uploaded, if tr_bake.c needs it
+	byte		*pixels;				// what was uploaded, until tr_pack.c has used it
+	qboolean	packed;					// it is also in the shared texture, there:
+	int			packX, packY;
 	int			TMU;				// only needed for voodoo2
 
 	imgType_t   type;

@@ -2852,7 +2852,13 @@ qhandle_t RE_RegisterShader( const char *name ) {
 		return 0;
 	}
 
+#ifdef USE_NATIVE_X11
+	packRegistering = qtrue;
+#endif
 	sh = R_FindShader( name, LIGHTMAP_2D, qtrue );
+#ifdef USE_NATIVE_X11
+	packRegistering = qfalse;
+#endif
 
 	// we want to return 0 if the shader failed to
 	// load for some reason, but R_FindShader should
@@ -2882,7 +2888,13 @@ qhandle_t RE_RegisterShaderNoMip( const char *name ) {
 		return 0;
 	}
 
+#ifdef USE_NATIVE_X11
+	packRegistering = qtrue;
+#endif
 	sh = R_FindShader( name, LIGHTMAP_2D, qfalse );
+#ifdef USE_NATIVE_X11
+	packRegistering = qfalse;
+#endif
 
 	// we want to return 0 if the shader failed to
 	// load for some reason, but R_FindShader should

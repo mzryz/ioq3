@@ -385,6 +385,9 @@ typedef struct shader_s {
 
   struct shader_s *remappedShader;                  // current shader this one is remapped too
 
+	qboolean	packTried;				// see tr_pack.c
+	struct shader_s	*packShader;
+
 	struct	shader_s	*next;
 } shader_t;
 
@@ -1030,6 +1033,7 @@ extern cvar_t	*r_measureOverdraw;		// enables stencil buffer overdraw measuremen
 extern cvar_t	*r_lodbias;				// push/pull LOD transitions
 extern cvar_t	*r_lodscale;
 
+extern cvar_t	*r_packPictures;		// letters and icons share a texture
 extern cvar_t	*r_dropBacks;			// leave out triangles that face away, before OpenGL gets them
 extern cvar_t	*r_primitives;			// "0" = based on compiled vertex array existence
 										// "1" = glDrawElemet tristrips
@@ -1315,6 +1319,12 @@ void RB_CheckOverflow( int verts, int indexes );
 #define RB_CHECKOVERFLOW(v,i) if (tess.numVertexes + (v) >= SHADER_MAX_VERTEXES || tess.numIndexes + (i) >= SHADER_MAX_INDEXES ) {RB_CheckOverflow(v,i);}
 
 void RB_StageIteratorGeneric( void );
+#ifdef USE_NATIVE_X11
+extern qboolean packRegistering;
+void R_InitPack( void );
+void R_KeepPixels( image_t *image, const void *data, int width, int height, int internalFormat );
+shader_t *RB_PackedShader( shader_t *shader, float width, float height, float *s1, float *t1, float *s2, float *t2 );
+#endif
 void RB_StageIteratorSky( void );
 void RB_StageIteratorVertexLitTexture( void );
 void RB_StageIteratorLightmappedMultitexture( void );
