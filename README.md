@@ -1,7 +1,49 @@
 # ioquake3 for the SGI O2
 
-**This is a separate project from the Octane/VPro version**, made from its commit 51f0da63. Changes here
-are only for the O2 (CRIME graphics, R5000), and don't go back to that one. What's different so far:
+Quake III Arena on an SGI O2, at 640x480 on the whole screen. On a 300 MHz O2 (RM5271), a short recorded
+match went from 7.9 to 17.1 frames per second, partly through lighter settings.
+
+This is an unofficial port of [ioquake3](https://github.com/ioquake/ioq3). It isn't made or supported by the
+ioquake3 project, so please report problems here and not to them.
+
+## Install it on an O2
+
+You don't need to build anything: **[download ioquake3-o2-1.0-irix.tardist](https://github.com/mzryz/ioq3/releases/download/o2-1.0/ioquake3-o2-1.0-irix.tardist)**
+(3 MB). The [release page](https://github.com/mzryz/ioq3/releases/tag/o2-1.0) has more details.
+
+It needs IRIX 6.5 and the files of **your own copy of Quake III Arena**, updated to 1.32.
+
+1. Open the file with Software Manager, or as root:
+
+       inst -a -f ioquake3-o2-1.0-irix.tardist
+
+2. Copy the game's files to one of these places. If they're already in `~/.ioquake3/baseq3` or `~/.q3a/baseq3`, skip this, as the game finds them there.
+
+   **Only for you**, in your home folder. You don't need to be root:
+
+       mkdir -p ~/.ioquake3-o2/baseq3
+       cp pak[0-8].pk3 ~/.ioquake3-o2/baseq3
+
+   **For everyone who uses the machine**, as root:
+
+       cp pak[0-8].pk3 /usr/local/games/ioquake3-o2/baseq3
+       chmod 644 /usr/local/games/ioquake3-o2/baseq3/*.pk3
+
+   If they're already somewhere else, you can leave them there. Start the game once in a terminal with `Q3` set to
+   the folder that *contains* `baseq3`, and it remembers that: `env Q3=/usr/games/quake3 /usr/local/bin/ioquake3-o2`
+
+3. Log out of the desktop and in again. Choose **Find > Games** on the Toolchest and open **Quake_III_Arena_O2**, or run `/usr/local/bin/ioquake3-o2`.
+
+It fills the screen at 640x480. It can run in a window with `+set r_fullscreen 0`, but 3D in a window can make the desktop of an O2 flicker, in other programs too.
+
+The first visit to a map takes about a minute, and later ones about half as long, as the finished walls are kept in `~/.ioquake3-o2/baseq3/baked`. That's about 50 MB for each map. You can delete them at any time.
+
+Settings are in `~/.ioquake3-o2/baseq3`, and the log is `~/.ioquake3-o2/log`. `/usr/local/bin/ioq3ded-o2 +map q3dm7` starts a server for others to join.
+
+## What's different from the Octane version
+
+This is a separate project from [the Octane/VPro version](https://github.com/mzryz/ioq3/tree/irix), made from its commit 51f0da63.
+Changes here are only for the O2 (CRIME graphics, R5000), and don't go back to that one:
 
 - `./b` builds for the R5000 instead of the R12000.
 - Pre-lit walls (`r_bakeLight 1`) work on graphics without `GL_SGIS_texture_lod`, such as CRIME. They had
@@ -22,7 +64,7 @@ are only for the O2 (CRIME graphics, R5000), and don't go back to that one. What
 - The colour depth of the screen is set in IRIX's display settings, under Valid Frame Buffer Configurations.
   With 32x32 the game always gets 24-bit colour, whatever `r_colorbits` is.
 
-The rest of this file is from the Octane version, and its speeds and defaults are for that machine.
+**The rest of this file is from the Octane version.** Its package, speeds and defaults are for that machine.
 
 ---
 
