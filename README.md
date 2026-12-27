@@ -6,6 +6,8 @@ are only for the O2 (CRIME graphics, R5000), and don't go back to that one. What
 - `./b` builds for the R5000 instead of the R12000.
 - Pre-lit walls (`r_bakeLight 1`) work on graphics without `GL_SGIS_texture_lod`, such as CRIME. They had
   no textures before. `r_ext_texture_lod 0` acts like CRIME on other cards.
+- `./package` makes `dist/ioquake3-o2-1.0-irix.tardist` on the Octane, for Software Manager. It installs as
+  `ioquake3-o2`, with its own folders and settings, so it can be next to the Octane version.
 - `./bench` measures what the O2 spends its time on. `./bench quick` is for before and after a change.
 - Defaults for the O2: 640x480, pre-lit walls, 16-bit textures, simpler filtering, curves and models.
   No moving lights, player shadows, marks on walls, flying shells or 3D icons in the status bar.

@@ -1,11 +1,12 @@
 #!/bin/ksh
-# ioquake3: starts Quake III Arena.
-# The desktop recognizes this file by the first word above, see ioquake3.ftr.
-# Anything after the command is passed on, for example: ioquake3 +set r_fullscreen 1
-# As ioq3ded it starts a server without graphics: ioq3ded +map q3dm7
+# ioq3-o2: starts Quake III Arena on the SGI O2.
+# The desktop recognizes this file by the first word above, see ioquake3-o2.ftr.
+# Anything after the command is passed on, for example: ioquake3-o2 +map q3dm1
+# As ioq3ded-o2 it starts a server without graphics: ioq3ded-o2 +map q3dm7
 # See README.txt in the folder below.
-ROOT=${IOQUAKE3_ROOT:-/usr/local/games/ioquake3}
-MINE=$HOME/.ioquake3
+ROOT=${IOQUAKE3_ROOT:-/usr/local/games/ioquake3-o2}
+# not the folder of the version for VPro, as the best settings for the two differ
+MINE=$HOME/.ioquake3-o2
 umask 022
 
 # From an icon there is no terminal, so show messages in a window
@@ -40,7 +41,7 @@ mkdir -p $MINE/baseq3 || exit 1
 # Where the game's own files are: the folder that has "baseq3" in it.  Q3 is remembered.
 FOUND=
 LAST=`cat $MINE/files 2>/dev/null`
-for d in "$Q3" $MINE $ROOT "$LAST" $HOME/.q3a; do
+for d in "$Q3" $MINE $ROOT "$LAST" $HOME/.ioquake3 /usr/local/games/ioquake3 $HOME/.q3a; do
 	if [ -n "$d" -a -f "$d/baseq3/pak0.pk3" ]; then
 		FOUND=$d
 		break
@@ -66,6 +67,14 @@ if [ "$FOUND" != $ROOT -a "$FOUND" != $MINE ]; then
 	esac
 fi
 
+# The .pk3 files have slower code for the same modules, which the game would find first if
+# they're in the user's own folder.  Links to the fast ones there come before both.
+if [ "$FOUND" = $MINE ]; then
+	for m in cgame qagame ui; do
+		[ -f $MINE/baseq3/$m.so ] || ln -s $ROOT/baseq3/$m.so $MINE/baseq3/$m.so 2>/dev/null
+	done
+fi
+
 # A server stays in the terminal, which is its console
 case `basename $0` in
 ioq3ded*)
@@ -73,19 +82,15 @@ ioq3ded*)
 	;;
 esac
 
-# The first time, choose a small window, and use a second processor if there is one.
-# The game saves its settings here from then on.  Without this file it would start from
+# The first time, use the whole screen, as 3D in a window can spoil the desktop of an O2,
+# and skip the opening videos.  The game saves its settings here from then on.  Without this file it would start from
 # a q3config.cfg next to the .pk3 files, which may be made for another machine.
 CONFIG=$MINE/baseq3/q3config.cfg
 if [ ! -f $CONFIG ]; then
-	CPUS=`/usr/sbin/mpadmin -n 2>/dev/null | wc -l`
-	SMP=0
-	[ $CPUS -gt 1 ] && SMP=1
 	cat > $CONFIG <<X
 seta r_mode "3"
-seta r_fullscreen "0"
-seta r_smp "$SMP"
-seta s_mixThread "$SMP"
+seta r_fullscreen "1"
+seta com_introplayed "1"
 X
 fi
 
