@@ -11,7 +11,7 @@ are only for the O2 (CRIME graphics, R5000), and don't go back to that one. What
   No moving lights, player shadows, marks on walls, flying shells or 3D icons in the status bar.
   Older saved settings are updated once.
 - Sound mixing takes less time, and sounds the same.
-- Music no longer stops and starts when the game is slow.
+- Music no longer stops and starts when the game is slow, and takes less time to read.
 - Text, icons and the connection graph take less drawing, and look the same.
 - Triangles that face away are left out before OpenGL gets them, which saves the processor a fifth of the
   points. `r_dropBacks 0` turns that off.

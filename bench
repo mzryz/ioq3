@@ -11,6 +11,7 @@
 #   ./bench backs    leaving out triangles that face away: 4 short runs, 8 minutes on the O2
 #   ./bench detail   the simplest models everywhere: 4 short runs, 8 minutes on the O2
 #   ./bench before   this build and the one in build/before: 4 short runs, 8 minutes on the O2
+#   ./bench profile  where the time goes with the best settings: 1 short run, 2 minutes on the O2
 #   ./bench sound    what sound costs with the best settings, 10 minutes on the O2
 #
 # It's full screen at 640x480: 3D at 1280x1024_72 made the desktop of the O2 this
@@ -29,8 +30,9 @@ case $SET in
 	backs) OUT=$HERE/bench-results/backs; DEMO=four; LAST=without2;;
 	detail) OUT=$HERE/bench-results/detail; DEMO=four; LAST=simplest2;;
 	before) OUT=$HERE/bench-results/before; DEMO=four; LAST=new2;;
+	profile) OUT=$HERE/bench-results/profile; DEMO=four; LAST=prof;;
 	sound) OUT=$HERE/bench-results/sound; DEMO=four; LAST=again;;
-	*)    echo "Usage: ./bench [all|draw|quick|extras|load|backs|detail|before|sound]"; exit 1;;
+	*)    echo "Usage: ./bench [all|draw|quick|extras|load|backs|detail|before|profile|sound]"; exit 1;;
 esac
 # only the start of "four", if it's there.  It's part of the game, so not in git
 SHORT=$HERE/short.dm_68
@@ -191,6 +193,13 @@ if [ $SET = backs ]; then
 	native without1 $BEST +set r_dropBacks 0
 	native with2    $BEST
 	native without2 $BEST +set r_dropBacks 0
+	chmod -R a+rX $OUT
+	echo "DONE"
+	exit 0
+fi
+if [ $SET = profile ]; then
+	profile prof
+	native prof $BEST
 	chmod -R a+rX $OUT
 	echo "DONE"
 	exit 0

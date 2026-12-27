@@ -1566,12 +1566,21 @@ static qboolean S_QueueMusic( void ) {
 		}
 		opened = 0;
 
-		for ( i = 0 ; i < frames * 2 ; i++ ) {
-			val = ( raw[i] * volume ) >> 8;
-			if ( val != (short)val ) {
-				val = val > 0 ? 0x7fff : -32768;
+		if ( volume >= 0 && volume <= 256 ) {
+			// can't get too loud
+			if ( volume < 256 ) {
+				for ( i = 0 ; i < frames * 2 ; i++ ) {
+					raw[i] = ( raw[i] * volume ) >> 8;
+				}
 			}
-			raw[i] = val;
+		} else {
+			for ( i = 0 ; i < frames * 2 ; i++ ) {
+				val = ( raw[i] * volume ) >> 8;
+				if ( val != (short)val ) {
+					val = val > 0 ? 0x7fff : -32768;
+				}
+				raw[i] = val;
+			}
 		}
 		SNDDMA_WriteMusic( raw, frames );
 		room -= frames;

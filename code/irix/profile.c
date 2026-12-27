@@ -13,7 +13,9 @@ or (at your option) any later version.
 //
 // Set IOQ3_PROFILE to a file name.  From the start of a timedemo, a timer notes which
 // instruction is executing, and the file gets one line for each address seen:
-// "count address return-address library offset-in-library"
+// "count address return-address caller library offset-in-library name"
+// The caller is where the game itself will carry on when the sample is from a library:
+// the first address on the stack that comes after a call in the game's own code.
 
 #ifndef __sgi
 #define _GNU_SOURCE
@@ -29,14 +31,23 @@ or (at your option) any later version.
 
 #if defined( __sgi )
 #ifndef CTX_EPC
+#define CTX_SP	29
 #define CTX_RA	31
 #define CTX_EPC	35
 #endif
 #define SAMPLE_PC( uc )	( (unsigned long)(uc)->uc_mcontext.gregs[CTX_EPC] )
 #define SAMPLE_RA( uc )	( (unsigned long)(uc)->uc_mcontext.gregs[CTX_RA] )
+#define SAMPLE_SP( uc )	( (unsigned long)(uc)->uc_mcontext.gregs[CTX_SP] )
+extern int _ftext[], _etext[];		// from the linker
+#define TEXT_START		( (unsigned long)_ftext )
+#define TEXT_END		( (unsigned long)_etext )
 #elif defined( __linux__ ) && defined( __x86_64__ )
 #define SAMPLE_PC( uc )	( (unsigned long)(uc)->uc_mcontext.gregs[REG_RIP] )
 #define SAMPLE_RA( uc )	0ul
+#define SAMPLE_SP( uc )	( (unsigned long)(uc)->uc_mcontext.gregs[REG_RSP] )
+extern char __executable_start[], etext[];
+#define TEXT_START		( (unsigned long)__executable_start )
+#define TEXT_END		( (unsigned long)etext )
 #endif
 
 void Sys_ProfileStart( void );
@@ -46,7 +57,7 @@ void Sys_ProfileStart( void );
 #define MAX_SAMPLES	65536
 
 typedef struct {
-	unsigned long	pc, ra;
+	unsigned long	pc, ra, caller;
 } sample_t;
 
 // the start of what every system's Dl_info looks like
@@ -61,6 +72,52 @@ typedef struct {
 static sample_t			samples[MAX_SAMPLES];
 static volatile int		numSamples;
 static volatile int		lostSamples;
+static unsigned long	stackBase;		// don't look any further
+
+static int AfterCall( unsigned long address )
+{
+#ifdef __sgi
+	unsigned int code;
+
+	if( address & 3 )
+		return 0;
+	code = *(const unsigned int *)( address - 8 );
+	return ( code >> 26 ) == 3							// jal
+		|| ( code & 0xfc00003f ) == 9					// jalr
+		|| ( code & 0xfc1f0000 ) == 0x04110000;			// bal
+#else
+	const unsigned char *code = (const unsigned char *)address;
+
+	return code[-5] == 0xe8 || ( code[-2] == 0xff && ( code[-1] & 0x38 ) == 0x10 )
+		|| ( code[-3] == 0xff && ( code[-2] & 0x38 ) == 0x10 ) || ( code[-6] == 0xff && ( code[-5] & 0x38 ) == 0x10 );
+#endif
+}
+
+#define IN_GAME( address )	( (address) >= TEXT_START + 8 && (address) < TEXT_END )
+
+static unsigned long FindCaller( unsigned long pc, unsigned long ra, unsigned long sp )
+{
+	const unsigned long *word, *end;
+
+	if( IN_GAME( pc ) )
+		return 0;
+	if( IN_GAME( ra ) && AfterCall( ra ) )
+		return ra;
+	// another thread has another stack
+	if( ( sp & ( sizeof( *word ) - 1 ) ) || sp >= stackBase || stackBase - sp > 0x100000 )
+		return 0;
+
+	word = (const unsigned long *)sp;
+	end = (const unsigned long *)stackBase;
+	if( end - word > 8192 )
+		end = word + 8192;
+	for( ; word < end; word++ )
+	{
+		if( IN_GAME( *word ) && AfterCall( *word ) )
+			return *word;
+	}
+	return 0;
+}
 
 static void ProfileTick( int sig, siginfo_t *info, void *context )
 {
@@ -75,6 +132,7 @@ static void ProfileTick( int sig, siginfo_t *info, void *context )
 	}
 	samples[ numSamples ].pc = SAMPLE_PC( uc );
 	samples[ numSamples ].ra = SAMPLE_RA( uc );
+	samples[ numSamples ].caller = FindCaller( SAMPLE_PC( uc ), SAMPLE_RA( uc ), SAMPLE_SP( uc ) );
 	numSamples++;
 }
 
@@ -86,6 +144,8 @@ static int CompareSamples( const void *a, const void *b )
 		return x->pc < y->pc ? -1 : 1;
 	if( x->ra != y->ra )
 		return x->ra < y->ra ? -1 : 1;
+	if( x->caller != y->caller )
+		return x->caller < y->caller ? -1 : 1;
 	return 0;
 }
 
@@ -140,7 +200,7 @@ static void ProfileWrite( void )
 			info.fbase = NULL;
 			info.sname = NULL;
 		}
-		fprintf( f, "%d %lx %lx %s %lx %s\n", j - i, samples[i].pc, samples[i].ra,
+		fprintf( f, "%d %lx %lx %lx %s %lx %s\n", j - i, samples[i].pc, samples[i].ra, samples[i].caller,
 			info.fname, samples[i].pc - (unsigned long)info.fbase, info.sname ? info.sname : "-" );
 	}
 	fclose( f );
@@ -156,6 +216,7 @@ void Sys_ProfileStart( void )
 	if( started || !path || !*path )
 		return;
 	started = 1;
+	stackBase = (unsigned long)&tick & ~( sizeof( long ) - 1 );
 
 	memset( &sa, 0, sizeof( sa ) );
 	sa.sa_sigaction = ProfileTick;

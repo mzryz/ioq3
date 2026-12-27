@@ -106,7 +106,9 @@ S_ByteSwapRawSamples
 =================
 */
 static void S_ByteSwapRawSamples( int samples, int width, int s_channels, const byte *data ) {
-	int		i;
+	short			*in = (short *)data;
+	unsigned int	*pair;
+	int				i;
 
 	if ( width != 2 ) {
 		return;
@@ -118,8 +120,21 @@ static void S_ByteSwapRawSamples( int samples, int width, int s_channels, const 
 	if ( s_channels == 2 ) {
 		samples <<= 1;
 	}
-	for ( i = 0 ; i < samples ; i++ ) {
-		((short *)data)[i] = LittleShort( ((short *)data)[i] );
+
+	// two at a time.  Music goes through here in every frame
+	if ( ( (intptr_t)in & 2 ) && samples > 0 ) {
+		*in = LittleShort( *in );
+		in++;
+		samples--;
+	}
+	pair = (unsigned int *)in;
+	for ( i = 0 ; i < samples >> 1 ; i++ ) {
+		unsigned int two = pair[i];
+
+		pair[i] = ( ( two & 0x00ff00ff ) << 8 ) | ( ( two >> 8 ) & 0x00ff00ff );
+	}
+	if ( samples & 1 ) {
+		in[samples - 1] = LittleShort( in[samples - 1] );
 	}
 }
 
